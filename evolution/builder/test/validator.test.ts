@@ -57,24 +57,25 @@ test("validateExtensionSyntax: valid JS passes and invalid syntax fails", () => 
   assert.equal(validateExtensionSyntax(invalid, "ext.js").valid, false);
 });
 
-test("runSmokeTest: passes when candidate has no extensions", () => {
+test("runSmokeTest: passes when candidate has no extensions or skills (e.g. rule update)", () => {
   const cand: CandidateProposal = {
-    id: "cand-skill-1",
+    id: "cand-rule-1",
     target_layer: "L3",
     trigger_signature: "sig",
-    title: "New Skill",
+    title: "Rule update",
     description: "desc",
     changes: [
       {
-        path: "evolution/artifacts/skills/helper/SKILL.md",
-        action: "create",
-        content: "---\nname: helper\ndescription: help\n---\n",
+        path: "AGENTS.md",
+        action: "modify",
+        content: "# AGENTS.md",
       },
     ],
     explanation: "exp",
   };
   const res = runSmokeTest(cand);
   assert.equal(res.passed, true);
+  assert.ok(res.reasons[0].includes("No extension or skill changes"));
 });
 
 test("runSmokeTest: Gate G3 simulation — rejects extension that crashes in sandbox", () => {
@@ -102,7 +103,35 @@ test("runSmokeTest: Gate G3 simulation — rejects extension that crashes in san
 
   const res = runSmokeTest(crashingExtCandidate, mockCrashingRunner);
   assert.equal(res.passed, false);
-  assert.ok(res.reasons[0].includes("Smoke test failed for extension"));
+  assert.ok(res.reasons[0].includes("Runtime verification failed for extension"));
+});
+
+test("runSmokeTest: Gate G3 simulation — rejects skill that fails runtime discovery/loading", () => {
+  const crashingSkillCandidate: CandidateProposal = {
+    id: "cand-skill-crash",
+    target_layer: "L3",
+    trigger_signature: "sig-skill-crash",
+    title: "Crashing Skill",
+    description: "Fails runtime parse",
+    changes: [
+      {
+        path: "evolution/artifacts/skills/broken/SKILL.md",
+        action: "create",
+        content: `invalid frontmatter without delimiters`,
+      },
+    ],
+    explanation: "should be rejected",
+  };
+
+  const mockCrashingRunner: SmokeRunner = () => ({
+    status: 1,
+    stdout: "",
+    stderr: "Failed to parse skill frontmatter",
+  });
+
+  const res = runSmokeTest(crashingSkillCandidate, mockCrashingRunner);
+  assert.equal(res.passed, false);
+  assert.ok(res.reasons[0].includes("Runtime verification failed for skill"));
 });
 
 test("evaluateGate: integrates artifact validation and smoke test", () => {
