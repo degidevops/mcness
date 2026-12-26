@@ -1,9 +1,6 @@
 {
-  "primary": "vsllm/gemini-4-carbon",
-  "fallbacks": [
-    "z-ai/glm-5.3-flash",
-    "qwen/qwen4-35b-a3b"
-  ],
+  "primary": "auto-route/gemini-4-carbon",
+  "fallbacks": [],
   "timeout_seconds": 900,
   "max_retries": 15
 }
