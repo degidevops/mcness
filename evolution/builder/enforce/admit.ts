@@ -6,7 +6,7 @@ export interface AdmissionAuditEntry {
   ts: string;
   candidate_id: string;
   target_layer: string;
-  decision: "ADMIT" | "REJECT";
+  decision: "ADMIT" | "REJECT" | "DEFER";
   reasons: string[];
 }
 
@@ -70,16 +70,44 @@ export function admitCandidate(
   candidate: CandidateProposal,
   cycleState: { patchesAttemptedThisCycle: number; patchesAppliedThisWeek: number },
   root: string = process.cwd()
-): { admitted: boolean; reasons: string[] } {
+): { admitted: boolean; deferred?: boolean; reasons: string[] } {
   const reasons: string[] = [];
   const caps = loadCaps(root);
 
-  // 1. Caps check
+  // 1. Batch & Queue deferral check: if current batch is full, defer to next cycle (never drop/reject legitimate problems)
   if (cycleState.patchesAttemptedThisCycle >= caps.caps.per_cycle.max_candidate_patches) {
-    reasons.push(`Per-cycle patch cap exceeded: ${cycleState.patchesAttemptedThisCycle} >= ${caps.caps.per_cycle.max_candidate_patches}`);
+    reasons.push(`Batch capacity reached (${cycleState.patchesAttemptedThisCycle} >= ${caps.caps.per_cycle.max_candidate_patches}): deferred to next batch cycle`);
+    const auditEntry: AdmissionAuditEntry = {
+      ts: new Date().toISOString(),
+      candidate_id: candidate.id,
+      target_layer: candidate.target_layer,
+      decision: "DEFER",
+      reasons,
+    };
+    try {
+      const auditPath = join(root, "evolution/reports/audit.jsonl");
+      appendFileSync(auditPath, JSON.stringify(auditEntry) + "\n", "utf-8");
+    } catch {
+      // non-fatal
+    }
+    return { admitted: false, deferred: true, reasons };
   }
   if (cycleState.patchesAppliedThisWeek >= caps.caps.weekly.max_applied_patches) {
-    reasons.push(`Weekly patch cap exceeded: ${cycleState.patchesAppliedThisWeek} >= ${caps.caps.weekly.max_applied_patches}`);
+    reasons.push(`Weekly patch cap exceeded (${cycleState.patchesAppliedThisWeek} >= ${caps.caps.weekly.max_applied_patches}): deferred to next week`);
+    const auditEntry: AdmissionAuditEntry = {
+      ts: new Date().toISOString(),
+      candidate_id: candidate.id,
+      target_layer: candidate.target_layer,
+      decision: "DEFER",
+      reasons,
+    };
+    try {
+      const auditPath = join(root, "evolution/reports/audit.jsonl");
+      appendFileSync(auditPath, JSON.stringify(auditEntry) + "\n", "utf-8");
+    } catch {
+      // non-fatal
+    }
+    return { admitted: false, deferred: true, reasons };
   }
 
   // 2. Layer boundary check: Agent/Builder can NEVER write to L1

@@ -75,8 +75,12 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
     // Check admission control
     const admission = admitCandidate(proposal, { patchesAttemptedThisCycle: proposalsGenerated, patchesAppliedThisWeek: appliedCount }, root);
     if (!admission.admitted) {
-      rejectedCount++;
-      notes.push(`Candidate ${proposal.id} REJECTED by admission control: ${admission.reasons.join("; ")}`);
+      if (admission.deferred) {
+        notes.push(`Candidate ${proposal.id} DEFERRED to next batch: ${admission.reasons.join("; ")}`);
+      } else {
+        rejectedCount++;
+        notes.push(`Candidate ${proposal.id} REJECTED by admission control: ${admission.reasons.join("; ")}`);
+      }
       continue;
     }
     admittedCount++;

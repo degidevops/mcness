@@ -103,7 +103,7 @@ test("EV-3.3 (Admission Control): L2 weakening or modification is REJECTED", () 
   assert.ok(res.reasons.some((r) => r.includes("add-only")));
 });
 
-test("EV-3.3 (Admission Control): cap limit halts cycle", () => {
+test("EV-3.3 (Admission Control): cap limit halts cycle and defers candidate", () => {
   const validL3Proposal = {
     id: "cand-valid-l3",
     target_layer: "L3" as const,
@@ -116,7 +116,8 @@ test("EV-3.3 (Admission Control): cap limit halts cycle", () => {
 
   const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 });
   assert.equal(res.admitted, false);
-  assert.ok(res.reasons.some((r) => r.includes("Per-cycle patch cap exceeded")));
+  assert.equal(res.deferred, true);
+  assert.ok(res.reasons.some((r) => r.includes("deferred to next batch cycle")));
 });
 
 test("EV-3.4 (Gate): candidate causing task score regression is REJECTED", () => {
