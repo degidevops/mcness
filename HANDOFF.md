@@ -13,7 +13,11 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - `docs/proposals/0001-autonomous-global-evolution.md` (Proposal teknis v2)
   - `SPEC.md` (Spesifikasi arsitektural v2 — model routing, smoke test sandbox, multi-artifact)
   - `PLAN.md` (Roadmap implementasi 4 tahap G1 s/d G4)
-- **Kondisi Test Suite v1 & v2 Saat Ini**: **50 / 50 tests passing cleanly**.
+- **Dashboard Monitoring (2026-12-27)**:
+  - `evolution/builder/dashboard.ts` berjalan di `http://127.0.0.1:3110`.
+  - Menampilkan: (1) Antrean Masalah Backlog, (2) Status In-Flight Daemon, (3) Riwayat Patch Selesai & Notifikasi Global, (4) Status Caps & Live Logs.
+  - Auto-refresh 5 detik, zero external dependency.
+- **Kondisi Test Suite v1 & v2 Saat Ini**: **52 / 52 tests passing cleanly**.
 - **Caps Relaxation (2026-12-27)**:
   - `caps.yaml` & `admit.ts`: `min_gap_minutes` diturunkan ke 10 menit (dari 45m).
   - `max_candidate_patches` dinaikkan ke 100/cycle (dari 1).
