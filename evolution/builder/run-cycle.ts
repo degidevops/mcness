@@ -31,6 +31,17 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
   const root = options.root ?? process.cwd();
   const notes: string[] = [];
 
+  // Default to HeadlessPiSynthesizer if no custom synthesizer was provided
+  let synthesizer = options.synthesizer;
+  if (!synthesizer) {
+    try {
+      const { HeadlessPiSynthesizer } = await import("./strategy/propose-llm.ts");
+      synthesizer = new HeadlessPiSynthesizer();
+    } catch {
+      /* fallback to heuristic */
+    }
+  }
+
   // 1. Read ledger & cluster
   const entries = readLedger(getLedgerPath(root));
   const clusters = clusterSignals(entries, 2);
@@ -57,7 +68,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
 
   // 3. Process qualifying clusters
   for (const cluster of qualifying) {
-    const proposal = options.synthesizer ? await options.synthesizer.synthesize(cluster) : synthesizeProposal(cluster);
+    const proposal = synthesizer ? await synthesizer.synthesize(cluster) : synthesizeProposal(cluster);
     if (!proposal) continue;
     proposalsGenerated++;
 
