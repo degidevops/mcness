@@ -15,11 +15,14 @@ import { readLedger, clusterSignals } from "./cluster.ts";
 import { getLedgerPath } from "./ledger-path.ts";
 import { loadCaps } from "./enforce/admit.ts";
 
+import { readStateSnapshot, type StateSnapshot } from "./statechart.ts";
+
 export interface DashboardData {
   status: {
     watcher_running: boolean;
     cycle_running: boolean;
     last_cycle_ts: string | null;
+    statechart: StateSnapshot;
   };
   backlog: Array<{
     signature: string;
@@ -107,6 +110,7 @@ export function collectDashboardData(root: string = process.cwd()): DashboardDat
       watcher_running: existsSync(watchLockPath),
       cycle_running: existsSync(cycleLockPath),
       last_cycle_ts: lastCycleTs,
+      statechart: readStateSnapshot(root),
     },
     backlog,
     completed: {
@@ -232,6 +236,24 @@ export function renderDashboardHtml(data: DashboardData): string {
   </header>
 
   <div class="grid">
+    <!-- Live Statechart Engine Status -->
+    <div class="card" style="grid-column: span 2;">
+      <h2>
+        <span>⚙️ Live Statechart Lifecycle</span>
+        <span class="badge ${data.status.statechart.macro_state === "IDLE" ? "badge-ok" : "badge-warn"}">
+          ${data.status.statechart.macro_state}${data.status.statechart.micro_state !== "NONE" ? ` : ${data.status.statechart.micro_state}` : ""}
+        </span>
+      </h2>
+      <div style="display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 0.5rem; font-size: 0.85rem;">
+        <div><strong>Macro State:</strong> <code>${data.status.statechart.macro_state}</code></div>
+        <div><strong>Micro State:</strong> <code>${data.status.statechart.micro_state}</code></div>
+        ${data.status.statechart.current_candidate_id ? `<div><strong>Active Candidate:</strong> <code>${data.status.statechart.current_candidate_id}</code></div>` : ""}
+        <div><strong>PID:</strong> <code>${data.status.statechart.pid}</code></div>
+        <div><strong>Last Update:</strong> ${new Date(data.status.statechart.updated_at).toLocaleTimeString("id-ID")}</div>
+      </div>
+      ${data.status.statechart.details ? `<div style="margin-top: 0.5rem; color: var(--warn); font-size: 0.85rem;"><em>Note: ${escapeHtml(data.status.statechart.details)}</em></div>` : ""}
+    </div>
+
     <!-- 1. Antrean / Backlog Masalah -->
     <div class="card" style="grid-column: span 2;">
       <h2>
