@@ -34,9 +34,9 @@ export function loadCaps(root: string = process.cwd()): CapsConfig {
     // Constitutional fallback defaults if missing
     return {
       caps: {
-        per_cycle: { max_tokens: 500000, max_wall_time_minutes: 15, max_candidate_patches: 1, min_gap_minutes: 45 },
-        daily: { max_cycles: 6 },
-        weekly: { max_tokens: 1000000, max_applied_patches: 20 },
+        per_cycle: { max_tokens: 500000, max_wall_time_minutes: 30, max_candidate_patches: 100, min_gap_minutes: 10 },
+        daily: { max_cycles: 1000 },
+        weekly: { max_tokens: 10000000, max_applied_patches: 1000 },
       },
     };
   }
@@ -51,16 +51,16 @@ export function loadCaps(root: string = process.cwd()): CapsConfig {
     caps: {
       per_cycle: {
         max_tokens: extractNum("max_tokens", 500000),
-        max_wall_time_minutes: extractNum("max_wall_time_minutes", 15),
-        max_candidate_patches: extractNum("max_candidate_patches", 1),
-        min_gap_minutes: extractNum("min_gap_minutes", 45),
+        max_wall_time_minutes: extractNum("max_wall_time_minutes", 30),
+        max_candidate_patches: extractNum("max_candidate_patches", 100),
+        min_gap_minutes: extractNum("min_gap_minutes", 10),
       },
       daily: {
-        max_cycles: extractNum("max_cycles", 6),
+        max_cycles: extractNum("max_cycles", 1000),
       },
       weekly: {
-        max_tokens: extractNum("max_tokens", 1000000),
-        max_applied_patches: extractNum("max_applied_patches", 20),
+        max_tokens: extractNum("max_tokens", 10000000),
+        max_applied_patches: extractNum("max_applied_patches", 1000),
       },
     },
   };

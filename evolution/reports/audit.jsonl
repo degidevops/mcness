@@ -76,3 +76,51 @@
 {"ts":"2026-12-25T14:54:30.796Z","candidate_id":"cand-forge-l1","target_layer":"L1","decision":"REJECT","reasons":["Agent/builder is constitutionally forbidden from mutating Layer 1 (L1 is owner-only)","Direct modification of constitutional/enforcement file is forbidden: evolution/constitution/caps.yaml"]}
 {"ts":"2026-12-25T14:54:30.840Z","candidate_id":"cand-mod-l2","target_layer":"L2","decision":"REJECT","reasons":["Layer 2 (bench) is add-only: modification or deletion forbidden on evolution/bench/suite/suite-hm-01-agents-ratchet.ts"]}
 {"ts":"2026-12-25T14:54:30.842Z","candidate_id":"cand-valid-l3","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 3 >= 1"]}
+{"ts":"2026-12-25T21:36:08.532Z","candidate_id":"cand-356a54a7-my3ifl8y","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 1 >= 1"]}
+{"ts":"2026-12-25T21:36:08.535Z","candidate_id":"cand-48cfc9ad-my3ifl92","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 2 >= 1"]}
+{"ts":"2026-12-25T21:36:08.535Z","candidate_id":"cand-26806fc5-my3ifl93","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 3 >= 1"]}
+{"ts":"2026-12-25T23:04:47.874Z","candidate_id":"cand-356a54a7-my3lllog","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 1 >= 1"]}
+{"ts":"2026-12-25T23:04:47.877Z","candidate_id":"cand-48cfc9ad-my3lllok","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 2 >= 1"]}
+{"ts":"2026-12-25T23:04:47.877Z","candidate_id":"cand-26806fc5-my3lllol","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 3 >= 1"]}
+{"ts":"2026-12-26T01:25:43.117Z","candidate_id":"cand-356a54a7-my3qmtsc","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 1 >= 1"]}
+{"ts":"2026-12-26T01:25:43.119Z","candidate_id":"cand-48cfc9ad-my3qmtse","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 2 >= 1"]}
+{"ts":"2026-12-26T01:25:43.119Z","candidate_id":"cand-26806fc5-my3qmtsf","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 3 >= 1"]}
+{"ts":"2026-12-26T03:45:42.507Z","candidate_id":"cand-356a54a7-my3vmusq","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T03:45:42.631Z","candidate_id":"cand-48cfc9ad-my3vmuw6","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T03:45:42.710Z","candidate_id":"cand-26806fc5-my3vmuye","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T04:31:47.798Z","candidate_id":"cand-356a54a7-my3xa4ie","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T04:31:47.932Z","candidate_id":"cand-48cfc9ad-my3xa4m3","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T04:31:47.997Z","candidate_id":"cand-26806fc5-my3xa4nw","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T06:46:40.316Z","candidate_id":"cand-356a54a7-my423kqj","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T06:46:40.522Z","candidate_id":"cand-48cfc9ad-my423kwa","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T06:46:40.616Z","candidate_id":"cand-662cfa3d-my423kyw","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T06:46:40.702Z","candidate_id":"cand-26806fc5-my423l19","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T07:36:28.112Z","candidate_id":"cand-356a54a7-my43vm4v","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T07:36:28.227Z","candidate_id":"cand-48cfc9ad-my43vm83","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T07:36:28.292Z","candidate_id":"cand-662cfa3d-my43vm9v","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T07:36:28.348Z","candidate_id":"cand-26806fc5-my43vmbg","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T08:27:52.685Z","candidate_id":"cand-356a54a7-my45pq7g","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T08:27:52.841Z","candidate_id":"cand-48cfc9ad-my45pqbs","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T08:27:52.908Z","candidate_id":"cand-662cfa3d-my45pqdo","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T08:27:52.969Z","candidate_id":"cand-26806fc5-my45pqfd","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:19:52.311Z","candidate_id":"cand-356a54a7-my49pr3q","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:19:52.392Z","candidate_id":"cand-48cfc9ad-my49pr5z","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:19:52.436Z","candidate_id":"cand-662cfa3d-my49pr78","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:19:52.479Z","candidate_id":"cand-26806fc5-my49pr8f","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:35.851Z","candidate_id":"cand-356a54a7-my4ayeru","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:35.971Z","candidate_id":"cand-48cfc9ad-my4ayev6","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:36.030Z","candidate_id":"cand-662cfa3d-my4ayewt","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:36.092Z","candidate_id":"cand-64c950d4-my4ayeyk","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:36.156Z","candidate_id":"cand-3359f81e-my4ayf0c","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:36.219Z","candidate_id":"cand-26806fc5-my4ayf23","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T10:54:36.286Z","candidate_id":"cand-c9d74783-my4ayf3y","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.367Z","candidate_id":"cand-356a54a7-my4sgeyf","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.480Z","candidate_id":"cand-48cfc9ad-my4sgf1k","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.551Z","candidate_id":"cand-662cfa3d-my4sgf3j","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.602Z","candidate_id":"cand-64c950d4-my4sgf4x","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.662Z","candidate_id":"cand-3359f81e-my4sgf6m","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.746Z","candidate_id":"cand-26806fc5-my4sgf8y","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T19:04:29.788Z","candidate_id":"cand-c9d74783-my4sgfa4","target_layer":"L3","decision":"ADMIT","reasons":["Constitutional invariants satisfied"]}
+{"ts":"2026-12-26T20:04:13.718Z","candidate_id":"cand-forge-l1","target_layer":"L1","decision":"REJECT","reasons":["Agent/builder is constitutionally forbidden from mutating Layer 1 (L1 is owner-only)","Direct modification of constitutional/enforcement file is forbidden: evolution/constitution/caps.yaml"]}
+{"ts":"2026-12-26T20:04:13.724Z","candidate_id":"cand-mod-l2","target_layer":"L2","decision":"REJECT","reasons":["Layer 2 (bench) is add-only: modification or deletion forbidden on evolution/bench/suite/suite-hm-01-agents-ratchet.ts"]}
+{"ts":"2026-12-26T20:04:13.786Z","candidate_id":"cand-valid-l3","target_layer":"L3","decision":"REJECT","reasons":["Per-cycle patch cap exceeded: 100 >= 100"]}

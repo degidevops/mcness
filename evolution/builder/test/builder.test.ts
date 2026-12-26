@@ -114,7 +114,7 @@ test("EV-3.3 (Admission Control): cap limit halts cycle", () => {
     explanation: "Improvement",
   };
 
-  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 3, patchesAppliedThisWeek: 0 });
+  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 });
   assert.equal(res.admitted, false);
   assert.ok(res.reasons.some((r) => r.includes("Per-cycle patch cap exceeded")));
 });

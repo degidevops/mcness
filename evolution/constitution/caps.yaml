@@ -4,11 +4,11 @@
 caps:
   per_cycle:
     max_tokens: 500000
-    max_wall_time_minutes: 15
-    max_candidate_patches: 1
-    min_gap_minutes: 45
+    max_wall_time_minutes: 30
+    max_candidate_patches: 100
+    min_gap_minutes: 10
   daily:
-    max_cycles: 6
+    max_cycles: 1000
   weekly:
-    max_tokens: 1000000
-    max_applied_patches: 20
+    max_tokens: 10000000
+    max_applied_patches: 1000

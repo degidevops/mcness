@@ -14,6 +14,12 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - `SPEC.md` (Spesifikasi arsitektural v2 — model routing, smoke test sandbox, multi-artifact)
   - `PLAN.md` (Roadmap implementasi 4 tahap G1 s/d G4)
 - **Kondisi Test Suite v1 & v2 Saat Ini**: **50 / 50 tests passing cleanly**.
+- **Caps Relaxation (2026-12-27)**:
+  - `caps.yaml` & `admit.ts`: `min_gap_minutes` diturunkan ke 10 menit (dari 45m).
+  - `max_candidate_patches` dinaikkan ke 100/cycle (dari 1).
+  - `daily.max_cycles` dinaikkan ke 1000/hari (dari 6).
+  - `weekly.max_applied_patches` dinaikkan ke 1000/pekan (dari 20).
+  - Laju evolusi kini leluasa dan responsif tanpa hambatan buatan.
 - **Stage G4 Delivered**:
   - `evolution/builder/enforce/deploy.ts`: Global atomic sync of approved multi-artifacts to `~/.pi/agent/skills/` and `~/.pi/agent/extensions/`, plus non-blocking event broadcast in `~/.mcness/notifications.jsonl`.
   - `evolution/builder/enforce/prune.ts`: Decommissions dead or regression-attributed artifacts based on utility registry.

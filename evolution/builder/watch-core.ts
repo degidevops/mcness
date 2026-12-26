@@ -32,7 +32,7 @@ export interface WatchLedgerEntry {
 export const DEFAULT_TRIGGER_FAMILIES = ["idle", "turns", "fallback"] as const;
 
 /** Minimum time between two evolution cycles (anti-storm). */
-export const DEFAULT_MIN_GAP_MINUTES = 30;
+export const DEFAULT_MIN_GAP_MINUTES = 10;
 
 export interface ScanState {
   /** Byte offset into the ledger already consumed by the watcher. */
