@@ -46,3 +46,4 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - 2026-12-27 — **Dashboard delivered**: Zero-dependency local web dashboard at `evolution/builder/dashboard.ts` on port 3110; displays backlog, in-flight status, applied patches, caps, and live logs; 52 tests passing.
 - 2026-12-27 — **Runtime verification delivered**: Sandboxed headless pi verification for extensions and skills in `smoke.ts`; rejects runtime errors or parse failures; 53 tests passing.
 - 2026-12-27 — **Statecharts delivered**: HFSM lifecycle engine (`statechart.ts`), persistent state snapshots (`cycle-state.json`), dead PID crash recovery, and live dashboard integration; 56 tests passing.
+- 2026-12-27 — **Formal verification delivered**: Canonical TLA+ specification (`McnessLifecycle.tla`), TLC proof of 5 constitutional invariants, `statechart` skill Mermaid extraction, and `verify-formal-mcness-lifecycle` skill; 57 tests passing.
