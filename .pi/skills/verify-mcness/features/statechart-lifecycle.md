@@ -4,10 +4,11 @@ Implements a Hierarchical Finite State Machine managing the evolution cycle life
 
 ## Sub-features
 - **Macro & Micro States**:
-  - Macro: `IDLE`, `READING_LEDGER`, `EVALUATING_BASELINE`, `RECOVERING`, `PROCESSING_QUEUE`, `FINALIZING`.
-  - Micro: `NONE`, `SYNTHESIZING`, `ADMITTING`, `RUNTIME_VERIFYING`, `GATING`, `APPLYING`, `DEPLOYING`.
-- **Atomic state persistence**: Emits structured JSON snapshot on every state change.
-- **Dead PID Crash Recovery**: Probes lock PID using `process.kill(pid, 0)`. If dead, triggers `git reset --hard HEAD` and resets state to `IDLE`.
+  - Macro: `IDLE`, `READING_LEDGER`, `EVALUATING_BASELINE`, `RECOVERING`, `CRASH_RECOVERED`, `PROCESSING_QUEUE`, `FINALIZING`.
+  - Micro: `NONE`, `SYNTHESIZING`, `ADMITTING`, `RUNTIME_VERIFYING`, `GATING`, `APPLYING`, `DEPLOYING`, `COMPLETED`, `REJECTED`, `DEFERRED`.
+- **Atomic state persistence**: Emits structured JSON snapshot on every state change to `evolution/reports/cycle-state.json`.
+- **Dead PID Crash Recovery**: Probes lock PID using `process.kill(pid, 0)`. If dead, triggers `git reset --hard HEAD && git clean -fd` and resets state to `IDLE`.
+- **Formal Verification**: Verified by TLA+ specification at `evolution/constitution/formal/McnessLifecycle.tla`.
 
 ## How to Get to It
 Integrated into `evolution/builder/run-cycle.ts` and `statechart.ts`.

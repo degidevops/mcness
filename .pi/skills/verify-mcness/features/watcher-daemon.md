@@ -3,9 +3,10 @@
 Tails the append-only ledger incrementally out-of-band without cron, filters for trigger checkpoints, enforces anti-storm min-gap limits, and triggers self-evolution cycles.
 
 ## Sub-features
-- **Incremental tailing**: Reads only newly appended bytes, safely buffering partial lines.
+- **Incremental tailing**: Reads only newly appended bytes, safely buffering partial lines, and tracks offset in `watch-state.json`.
 - **Pidfile mutual exclusion**: Uses `watch.lock` and `cycle.lock` with dead PID steal detection.
-- **Anti-storm throttle**: Enforces configurable cooldown (default 10-30 min) between consecutive cycle runs.
+- **Trigger checkpoint filtering**: Triggers evolution cycles exclusively on `"idle"`, `"turns"`, or `"fallback"` checkpoint families.
+- **Anti-storm throttle**: Enforces cooldown (`DEFAULT_MIN_GAP_MINUTES = 10`, overridable via `--min-gap <minutes>`) between consecutive cycle runs.
 
 ## How to Get to It
 Invoked as a background daemon or executed in single-shot mode via `--if-due`.
@@ -17,7 +18,7 @@ Node.js 22+ installed.
 
 ### Verification Command
 ```bash
-node evolution/builder/watch.ts --if-due --dry-run
+node evolution/builder/watch.ts --if-due --dry-run --min-gap 15
 node --test evolution/builder/test/watch.test.ts
 ```
 

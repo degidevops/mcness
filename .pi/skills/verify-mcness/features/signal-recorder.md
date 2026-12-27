@@ -5,7 +5,8 @@ Records user corrections, tool errors, failed checks, rework, and episode checkp
 ## Sub-features
 - **Zero-behavior guarantee**: All extension event handlers return `undefined`, acting strictly as notification observers.
 - **Error classification**: Heuristically classifies output into `tool_error`, `failed_check`, or `rework`.
-- **Append-only ledger**: Records immutable JSON lines into `evolution/ledger/signals.jsonl` or global path.
+- **Append-only ledger**: Records immutable JSON lines into `~/.mcness/signals.jsonl` by default (or `<root>/evolution/ledger/signals.jsonl` when `MCNESS_LOCAL_LEDGER=1`, or path specified by `MCNESS_LEDGER_PATH`).
+- **Swarm telemetry**: Ingests agent context (`PI_SWARM_AGENT`, `PI_SWARM_TEAM`, `PI_SWARM_TASK_ID`, `PI_SWARM_WORKTREE`) into an optional `swarm` entry field.
 
 ## How to Get to It
 Active automatically whenever `pi` runs with `.pi/extensions/signal-recorder/` loaded, or driven via unit tests and test suites.
@@ -21,7 +22,7 @@ node --test .pi/extensions/signal-recorder/test/recorder.test.ts
 ```
 
 ### Expected Result
-11 unit tests pass, confirming `validateEntry`, regex classifiers, zero-behavior return values, and debounce windowing.
+12 unit tests pass, confirming `validateEntry` (including swarm payload), regex classifiers, zero-behavior return values, and debounce windowing.
 
 ## Gotchas
 - Ledger file must never be edited or truncated manually; it is strictly append-only.
