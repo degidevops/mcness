@@ -14,8 +14,8 @@ Orchestrates autonomous proposal synthesis using a 3-agent pipeline (`Researcher
 ## Source Entry Points
 - `evolution/builder/strategy/propose-swarm.ts:89`: `SwarmProposalSynthesizer` implementation and role prompt builders (`buildResearcherPrompt`, `buildPlannerPrompt`, `buildReviewerPrompt`).
 - `evolution/builder/enforce/worktree-gate.ts:26`: `evaluateInIsolatedWorktree()` creating, benchmarking, and destroying isolated worktrees with zero residue.
-- `evolution/builder/enforce/validate-artifact.ts:65`: `validateSwarmAgentContent()` validating system prompt instructions and role definitions.
-- `evolution/builder/enforce/deploy.ts:104`: `deployCandidate()` deploying approved agent definitions to `~/.pi/agent/agents/`.
+- `evolution/builder/enforce/validate-artifact.ts:69`: `validateSwarmAgentContent()` validating system prompt instructions and role definitions.
+- `evolution/builder/enforce/deploy.ts:104`: `deployCandidate()` swarm agent deployment block (syncing approved roles to `~/.pi/agent/agents/`).
 
 ## Live Verification Recipe
 ```bash

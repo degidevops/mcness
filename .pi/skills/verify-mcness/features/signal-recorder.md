@@ -7,6 +7,7 @@ Records user corrections, tool errors, failed checks, rework, and episode checkp
 - **Error classification**: Heuristically classifies output into `tool_error`, `failed_check`, or `rework`.
 - **Append-only ledger**: Records immutable JSON lines into `~/.mcness/signals.jsonl` by default (or `<root>/evolution/ledger/signals.jsonl` when `MCNESS_LOCAL_LEDGER=1`, or path specified by `MCNESS_LEDGER_PATH`).
 - **Swarm telemetry**: Ingests agent context (`PI_SWARM_AGENT`, `PI_SWARM_TEAM`, `PI_SWARM_TASK_ID`, `PI_SWARM_WORKTREE`) into an optional `swarm` entry field.
+- **Dynamic root resolution & safe watcher spawn**: Discovers `evolution/builder/watch.ts` via directory tree traversal (`resolveMcnessRoot`) with fallback to `~/project/dstack/apps/mcness`, and attaches an error listener on child spawn to protect the host process from `ENOENT` crashes.
 
 ## How to Get to It
 Active automatically whenever `pi` runs with `.pi/extensions/signal-recorder/` loaded, or driven via unit tests and test suites.
