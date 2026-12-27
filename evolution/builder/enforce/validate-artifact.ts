@@ -63,6 +63,31 @@ export function validateExtensionSyntax(content: string, path: string): { valid:
 }
 
 /**
+ * Validates Swarm Agent specification markdown or yaml.
+ * Path pattern: evolution/artifacts/agents/<name>.md or .pi/agents/<name>.md
+ */
+export function validateSwarmAgentContent(content: string, path: string): { valid: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+
+  // An agent spec must define either a prompt or role description
+  const hasPromptOrRole =
+    content.includes("role:") ||
+    content.includes("prompt:") ||
+    content.includes("systemPrompt:") ||
+    content.includes("# ") ||
+    content.length > 20;
+
+  if (!hasPromptOrRole) {
+    reasons.push(`Agent spec ${path} is empty or lacks system prompt/role instructions`);
+  }
+
+  return {
+    valid: reasons.length === 0,
+    reasons,
+  };
+}
+
+/**
  * Validates all artifact changes in a candidate proposal before smoke test or benchmark.
  */
 export function validateProposalArtifacts(candidate: CandidateProposal): ArtifactValidationResult {
@@ -78,7 +103,13 @@ export function validateProposalArtifacts(candidate: CandidateProposal): Artifac
       if (!res.valid) reasons.push(...res.reasons);
     }
 
-    // 2. Extension syntax validation (JS/TS)
+    // 2. Swarm Agent spec validation
+    if (ch.path.includes("agents/") && (ch.path.endsWith(".md") || ch.path.endsWith(".yaml") || ch.path.endsWith(".json"))) {
+      const res = validateSwarmAgentContent(content, ch.path);
+      if (!res.valid) reasons.push(...res.reasons);
+    }
+
+    // 3. Extension syntax validation (JS/TS)
     if (
       (ch.path.includes("extensions/") || ch.path.endsWith(".ts") || ch.path.endsWith(".js")) &&
       ch.action !== "delete"
@@ -89,7 +120,7 @@ export function validateProposalArtifacts(candidate: CandidateProposal): Artifac
       }
     }
 
-    // 3. Rule validation (AGENTS.md)
+    // 4. Rule validation (AGENTS.md)
     if (ch.path === "AGENTS.md" && content) {
       const lines = content.split("\n").length;
       if (lines > 60) {

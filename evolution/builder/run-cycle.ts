@@ -3,7 +3,8 @@ import { getLedgerPath } from "./ledger-path.ts";
 import { synthesizeProposal } from "./strategy/propose.ts";
 import type { ProposalSynthesizer } from "./strategy/synthesizer-interface.ts";
 import { admitCandidate } from "./enforce/admit.ts";
-import { evaluateGate } from "./enforce/gate.ts";
+import { evaluateGate, type GateDecision } from "./enforce/gate.ts";
+import { evaluateInIsolatedWorktree } from "./enforce/worktree-gate.ts";
 import { runBench } from "./run-bench.ts";
 import { applyPatchCommit } from "./enforce/apply.ts";
 import { executeRollback } from "./enforce/rollback.ts";
@@ -26,6 +27,7 @@ export interface CycleOptions {
   dryRun?: boolean;
   root?: string;
   synthesizer?: ProposalSynthesizer;
+  useIsolatedWorktree?: boolean;
 }
 
 export async function runEvolutionCycle(options: CycleOptions = {}): Promise<CycleReport> {
@@ -113,13 +115,19 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
       continue;
     }
 
-    // Run runtime verification & benchmark gate
+    // Run runtime verification & benchmark gate (isolated worktree by default to protect workspace)
     writeStateSnapshot(
       { macro_state: "PROCESSING_QUEUE", micro_state: "GATING", current_candidate_id: proposal.id },
       root
     );
-    const afterBench = await runBench("HEAD");
-    const gateDecision = evaluateGate(baseline, afterBench, 0.0, proposal);
+    let gateDecision: GateDecision;
+    if (options.useIsolatedWorktree !== false) {
+      const wtResult = await evaluateInIsolatedWorktree(baseline, proposal, { repoRoot: root });
+      gateDecision = wtResult.decision;
+    } else {
+      const afterBench = await runBench("HEAD");
+      gateDecision = evaluateGate(baseline, afterBench, 0.0, proposal);
+    }
     if (!gateDecision.passed) {
       rejectedCount++;
       writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "REJECTED", current_candidate_id: proposal.id }, root);

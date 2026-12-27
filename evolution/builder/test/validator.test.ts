@@ -49,6 +49,38 @@ name: my-skill
   assert.equal(validateSkillContent(noFrontmatter, "SKILL.md").valid, false);
 });
 
+test("validateProposalArtifacts: validates swarm agent specs correctly", () => {
+  const validAgentProposal: CandidateProposal = {
+    id: "cand-swarm-agent-valid",
+    target_layer: "L3",
+    trigger_signature: "sig",
+    title: "Add swarm agent",
+    description: "New agent role",
+    changes: [
+      {
+        path: "evolution/artifacts/agents/code-reviewer.md",
+        action: "create",
+        content: "# Role: Code Reviewer\nYou review code for race conditions and safety invariants.",
+      },
+    ],
+    explanation: "New role",
+  };
+  assert.equal(validateProposalArtifacts(validAgentProposal).valid, true);
+
+  const invalidAgentProposal: CandidateProposal = {
+    ...validAgentProposal,
+    id: "cand-swarm-agent-invalid",
+    changes: [
+      {
+        path: "evolution/artifacts/agents/bad-reviewer.md",
+        action: "create",
+        content: "short",
+      },
+    ],
+  };
+  assert.equal(validateProposalArtifacts(invalidAgentProposal).valid, false);
+});
+
 test("validateExtensionSyntax: valid JS passes and invalid syntax fails", () => {
   const valid = `export default function(pi) { pi.on("session_start", () => {}); }`;
   assert.equal(validateExtensionSyntax(valid, "ext.js").valid, true);
