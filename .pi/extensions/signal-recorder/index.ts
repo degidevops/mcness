@@ -16,7 +16,7 @@
  *   fallback — every fallbackHours, for sessions that never end
  */
 
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
@@ -32,6 +32,26 @@ import {
   type SignalEntry,
   type CheckpointFamily,
 } from "./core.ts";
+
+export function resolveMcnessRoot(cwd: string = process.cwd()): string | null {
+  if (process.env.MCNESS_ROOT && existsSync(join(process.env.MCNESS_ROOT, "evolution", "builder", "watch.ts"))) {
+    return process.env.MCNESS_ROOT;
+  }
+  let curr = cwd;
+  while (true) {
+    if (existsSync(join(curr, "evolution", "builder", "watch.ts"))) {
+      return curr;
+    }
+    const parent = dirname(curr);
+    if (parent === curr) break;
+    curr = parent;
+  }
+  const defaultDstack = join(homedir(), "project", "dstack", "apps", "mcness");
+  if (existsSync(join(defaultDstack, "evolution", "builder", "watch.ts"))) {
+    return defaultDstack;
+  }
+  return null;
+}
 
 export function resolveLedgerPath(cwd: string = process.cwd()): string {
   if (process.env.MCNESS_LEDGER_PATH) {
@@ -95,15 +115,21 @@ export default function (pi: ExtensionAPI) {
     // Kill-switch: set EV_WATCHER_AUTOSTART=0 in env.
     if (process.env.EV_WATCHER_AUTOSTART !== "0") {
       try {
-        const mcnessRoot = process.env.MCNESS_ROOT || join(homedir(), "project", "harness");
-        const watchScript = join(mcnessRoot, "evolution", "builder", "watch.ts");
-        const child = spawn(process.execPath, [watchScript], {
-          cwd: mcnessRoot,
-          detached: true,
-          stdio: "ignore",
-          env: process.env,
-        });
-        child.unref();
+        const mcnessRoot = resolveMcnessRoot(process.cwd());
+        if (mcnessRoot) {
+          const watchScript = join(mcnessRoot, "evolution", "builder", "watch.ts");
+          if (existsSync(watchScript)) {
+            const child = spawn(process.execPath, [watchScript], {
+              cwd: mcnessRoot,
+              detached: true,
+              stdio: "ignore",
+              env: process.env,
+            });
+            // Crucial: attach error listener so ENOENT or child failure never bubbles up as unhandled exception
+            child.on("error", () => {});
+            child.unref();
+          }
+        }
       } catch {
         /* watcher auto-spawn failure must never degrade or delay session */
       }

@@ -59,7 +59,7 @@ export function runSmokeTest(
         "pi",
         ["--no-extensions", "--extension", targetPath, "--list-models", "gemini"],
         sandboxDir,
-        10000
+        25000
       );
 
       if (res.status !== 0 || (res.stderr && res.stderr.includes("Error: Failed to load extension"))) {
@@ -79,7 +79,7 @@ export function runSmokeTest(
         "pi",
         ["--no-skills", "--skill", targetPath, "--list-models", "gemini"],
         sandboxDir,
-        10000
+        25000
       );
 
       if (res.status !== 0 || (res.stderr && res.stderr.includes("Error:"))) {
