@@ -4,7 +4,8 @@ Evaluates system tasks across `suite/`, `replay/`, and `holdout/` directories, e
 
 ## Sub-features
 - **Multi-suite evaluation**: Collects and grades `suite-*.ts`, `grade-replay.ts`, and `grade-holdout.ts`.
-- **L2 Add-Only Gate**: Guarantees through git diff checks that no task is deleted and no mandatory anchor is removed.
+- **L2 Add-Only Gate**: Guarantees through git diff tests and runtime admission control (`admit.ts`) that no task is deleted and no mandatory anchor is removed.
+- **Worktree Isolation**: Capable of evaluating benchmarks in an isolated git worktree before any patch is merged.
 - **Headless JSON reporting**: Emits machine-readable benchmark summary JSON to stdout.
 
 ## How to Get to It
@@ -26,5 +27,5 @@ node --test evolution/bench/test/add-only.test.ts
 2. Add-only tests pass, confirming that deleting or modifying anchors is rejected.
 
 ## Gotchas
-- Anchor names must strictly match those listed in `evolution/constitution/anchors.yaml`.
-- Tasks must return `{ pass: boolean, score: number, detail: string }`.
+- Anchor names must strictly match those listed in `evolution/constitution/anchors.yaml` (resource caps are defined in `evolution/constitution/caps.yaml`).
+- Tasks must return `{ pass: boolean, score?: number, detail?: string, failure_class?: string }`.

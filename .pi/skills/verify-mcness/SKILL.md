@@ -1,6 +1,6 @@
 ---
 name: verify-mcness
-description: "Empirically drive and verify the mcness self-evolving harness features: signal recorder, benchmark runner, watcher daemon, web dashboard, and statechart lifecycle engine."
+description: "Empirically drive and verify the mcness self-evolving harness features: signal recorder, benchmark runner, watcher daemon, web dashboard, statechart lifecycle engine, and multi-agent swarm integration."
 disable-model-invocation: true
 ---
 
@@ -65,6 +65,11 @@ node --test evolution/builder/test/dashboard.test.ts
 ```bash
 node --test evolution/builder/test/statechart.test.ts
 node --test evolution/bench/test/formal.test.ts
+```
+
+### Feature 6: Multi-Agent Swarm Synthesizer & Worktree Isolation Gate
+```bash
+node --test evolution/builder/test/propose-swarm.test.ts evolution/builder/test/worktree-gate.test.ts evolution/builder/test/validator.test.ts
 ```
 
 ## 4. Evidence

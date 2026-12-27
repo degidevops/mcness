@@ -101,7 +101,30 @@ export function deployCandidate(
       continue;
     }
 
-    // 3. Rule deployment (AGENTS.md stays repo-local in mcness git, but can notify)
+    // 3. Swarm Agent role deployment
+    // e.g. evolution/artifacts/agents/db-auditor.md or .pi/agents/db-auditor.md
+    const agentMatch = change.path.match(/(?:evolution\/artifacts\/|\.pi\/)?agents\/([^/]+)$/);
+    if (agentMatch) {
+      const agentFileName = agentMatch[1];
+      const targetAgentDir = join(piAgentRoot, "agents");
+      const targetAgentFile = join(targetAgentDir, agentFileName);
+
+      try {
+        mkdirSync(targetAgentDir, { recursive: true });
+        if (change.content !== undefined) {
+          writeFileSync(targetAgentFile, change.content, "utf8");
+        } else if (existsSync(change.path)) {
+          cpSync(change.path, targetAgentFile);
+        }
+        deployedArtifacts.push({ type: "agent", path: change.path, target: targetAgentFile });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        reasons.push(`Failed to deploy agent spec ${agentFileName}: ${msg}`);
+      }
+      continue;
+    }
+
+    // 4. Rule deployment (AGENTS.md stays repo-local in mcness git, but can notify)
     if (change.path === "AGENTS.md") {
       deployedArtifacts.push({ type: "rule", path: change.path, target: "mcness/AGENTS.md" });
     }

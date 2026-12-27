@@ -41,8 +41,8 @@ try {
   const recOut = execSync(`node --test "${join(root, ".pi/extensions/signal-recorder/test/recorder.test.ts")}"`, {
     encoding: "utf-8",
   });
-  if (recOut.includes("pass 11") && recOut.includes("fail 0")) {
-    pass("Feature 1: Signal recorder verified (11/11 tests pass, zero-behavior invariant holds)");
+  if (recOut.includes("pass 12") && recOut.includes("fail 0")) {
+    pass("Feature 1: Signal recorder verified (12/12 tests pass, zero-behavior invariant and swarm telemetry hold)");
   } else {
     fail("Feature 1: Signal recorder tests did not match expected pass count");
   }
@@ -145,12 +145,30 @@ function verifyStatechartAndFormal() {
   }
 }
 
+// 7. Feature 6: Multi-Agent Swarm Synthesizer & Worktree Gate Isolation
+function verifySwarmIntegration() {
+  try {
+    const swOut = execSync(
+      `node --test "${join(root, "evolution/builder/test/propose-swarm.test.ts")}" "${join(root, "evolution/builder/test/worktree-gate.test.ts")}" "${join(root, "evolution/builder/test/validator.test.ts")}"`,
+      { encoding: "utf-8" }
+    );
+    if (swOut.includes("fail 0")) {
+      pass("Feature 6: Multi-Agent Swarm pipeline, worktree isolation gate, and swarm agent validator verified");
+    } else {
+      fail("Feature 6: Swarm integration tests failed");
+    }
+  } catch (e) {
+    fail("Feature 6: Swarm integration check failed", e.message);
+  }
+}
+
 await verifyDashboard();
 verifyStatechartAndFormal();
+verifySwarmIntegration();
 
 console.log("\n================================================");
 if (failed === 0) {
-  console.log("\x1b[32mALL 5 FEATURES PROVEN WORKING DIRECTLY ON DISK & RUNTIME.\x1b[0m");
+  console.log("\x1b[32mALL 6 FEATURES PROVEN WORKING DIRECTLY ON DISK & RUNTIME.\x1b[0m");
   process.exit(0);
 } else {
   console.error(`\x1b[31m${failed} VERIFICATION CHECKS FAILED.\x1b[0m`);

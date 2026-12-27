@@ -8,3 +8,4 @@ evolution/ledger/signals.jsonl
 evolution/builder/*.lock
 evolution/builder/watch-state.json
 evolution/reports/watcher.log
+evolution/reports/cycle-state.json

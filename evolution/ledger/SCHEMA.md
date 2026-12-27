@@ -15,6 +15,7 @@
 | `task_ref` | string \| null | yes | task-contract id when one exists (Fase 2 integration); null in EV-1 |
 | `signature` | string | yes | stable hash identifying the failure pattern (dedup key for candidates) |
 | `detail` | object | yes | type-specific payload (see below) |
+| `swarm` | object | no | optional multi-agent swarm metadata `{agent?, team?, taskId?, worktree?}` |
 
 ## `detail` payloads
 

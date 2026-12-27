@@ -19,6 +19,13 @@ export type SignalType = (typeof SIGNAL_TYPES)[number];
 export const CHECKPOINT_FAMILIES = ["episode", "idle", "turns", "session", "fallback"] as const;
 export type CheckpointFamily = (typeof CHECKPOINT_FAMILIES)[number];
 
+export interface SwarmContext {
+  agent?: string;
+  team?: string;
+  taskId?: string;
+  worktree?: string;
+}
+
 export interface SignalEntry {
   ts: string;
   type: SignalType;
@@ -27,6 +34,7 @@ export interface SignalEntry {
   task_ref: string | null;
   signature: string;
   detail: Record<string, unknown>;
+  swarm?: SwarmContext;
 }
 
 /** Approved EV-1 defaults (SPEC.md §4.1 — do not change silently). */
@@ -54,14 +62,27 @@ export function hashSignature(input: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
+export function readSwarmContext(env: NodeJS.ProcessEnv = process.env): SwarmContext | undefined {
+  const agent = env.PI_SWARM_AGENT || undefined;
+  const team = env.PI_SWARM_TEAM || undefined;
+  const taskId = env.PI_SWARM_TASK_ID || undefined;
+  const worktree = env.PI_SWARM_WORKTREE || undefined;
+
+  if (!agent && !team && !taskId && !worktree) {
+    return undefined;
+  }
+
+  return { agent, team, taskId, worktree };
+}
+
 export function makeEntry(
   type: SignalType,
   sessionId: string,
   signatureInput: string,
   detail: Record<string, unknown>,
-  opts: { entryRef?: string | null; taskRef?: string | null; ts?: string } = {},
+  opts: { entryRef?: string | null; taskRef?: string | null; ts?: string; swarm?: SwarmContext } = {},
 ): SignalEntry {
-  return {
+  const entry: SignalEntry = {
     ts: opts.ts ?? new Date().toISOString(),
     type,
     session_id: sessionId,
@@ -70,6 +91,11 @@ export function makeEntry(
     signature: hashSignature(signatureInput),
     detail,
   };
+  const swarm = opts.swarm ?? readSwarmContext();
+  if (swarm) {
+    entry.swarm = swarm;
+  }
+  return entry;
 }
 
 /** Classify a finalized tool call (tool_execution_end event shape). */
@@ -157,5 +183,16 @@ export function validateEntry(line: string): { ok: boolean; error?: string } {
   if (!("entry_ref" in o) || !("task_ref" in o)) return { ok: false, error: "missing entry_ref/task_ref" };
   if (typeof o.signature !== "string" || !/^[0-9a-f]{8}$/.test(o.signature)) return { ok: false, error: "bad signature" };
   if (typeof o.detail !== "object" || o.detail === null) return { ok: false, error: "bad detail" };
+  if ("swarm" in o && o.swarm !== undefined) {
+    if (typeof o.swarm !== "object" || o.swarm === null || Array.isArray(o.swarm)) {
+      return { ok: false, error: "bad swarm" };
+    }
+    const sw = o.swarm as Record<string, unknown>;
+    for (const key of ["agent", "team", "taskId", "worktree"]) {
+      if (key in sw && sw[key] !== undefined && typeof sw[key] !== "string") {
+        return { ok: false, error: `bad swarm.${key}` };
+      }
+    }
+  }
   return { ok: true };
 }

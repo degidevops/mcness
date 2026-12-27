@@ -33,6 +33,21 @@ const SID = "test-session";
 test("schema: valid entries pass validateEntry", () => {
   const e = makeEntry("tool_error", SID, "tool_error:bash:x", { toolName: "bash", errorPreview: "x" });
   assert.equal(validateEntry(JSON.stringify(e)).ok, true);
+
+  const eSwarm = makeEntry("tool_error", SID, "tool_error:bash:x", { toolName: "bash" }, {
+    swarm: { agent: "researcher", team: "audit-team", taskId: "task-1", worktree: "/tmp/wt1" },
+  });
+  assert.equal(validateEntry(JSON.stringify(eSwarm)).ok, true);
+  assert.equal(eSwarm.swarm?.agent, "researcher");
+  assert.equal(eSwarm.swarm?.team, "audit-team");
+});
+
+test("schema: entries with invalid swarm payload are rejected", () => {
+  const badSwarmType = { ...makeEntry("tool_error", SID, "a", {}), swarm: "not-an-object" };
+  assert.equal(validateEntry(JSON.stringify(badSwarmType)).ok, false);
+
+  const badSwarmField = { ...makeEntry("tool_error", SID, "a", {}), swarm: { agent: 123 } };
+  assert.equal(validateEntry(JSON.stringify(badSwarmField)).ok, false);
 });
 
 test("schema: malformed lines are rejected", () => {
