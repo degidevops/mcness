@@ -1,0 +1,82 @@
+---
+name: verify-mcness
+description: "Empirically drive and verify the mcness self-evolving harness features: signal recorder, benchmark runner, watcher daemon, web dashboard, and statechart lifecycle engine."
+disable-model-invocation: true
+---
+
+# Verify mcness
+
+This project-local skill drives and verifies the `mcness` self-evolving harness runtime and operator-facing features safely and deterministically.
+
+## Safety First
+- Verification runs in paper/sandbox mode: benchmark tasks run against isolated test fixtures.
+- The out-of-band watcher and evolution cycle runner are exercised with `--dry-run` or `--if-due`.
+- No real production LLM API credits are consumed during verification runs; synthesizer mock tests and deterministic unit benchmarks are used.
+
+## 1. Doctor
+Run the doctor script to verify Node.js version, constitutional caps, and baseline benchmark health before driving features:
+
+```bash
+node .pi/skills/verify-mcness/scripts/doctor.mjs
+```
+
+Expected output ends with:
+`[doctor] mcness environment is 100% HEALTHY and SAFE.`
+
+## 2. Launch
+The core harness operates as CLI commands and an optional local dashboard server:
+
+```bash
+# Start dashboard in background if verifying UI
+node evolution/builder/dashboard.ts &
+DASHBOARD_PID=$!
+sleep 1
+```
+
+Ready signal:
+`[mcness-dashboard] Running at http://127.0.0.1:3110` or HTTP 200 on `http://127.0.0.1:3110`.
+
+## 3. Drive
+
+### Feature 1: Signal Recorder & Ledger
+```bash
+node --test .pi/extensions/signal-recorder/test/recorder.test.ts
+```
+
+### Feature 2: Benchmark Runner & L2 Add-Only Gate
+```bash
+node evolution/builder/run-bench.ts
+node --test evolution/bench/test/add-only.test.ts
+```
+
+### Feature 3: Watcher Daemon & Anti-Storm Lock
+```bash
+node evolution/builder/watch.ts --if-due --dry-run
+node --test evolution/builder/test/watch.test.ts
+```
+
+### Feature 4: Live Web Dashboard
+```bash
+curl -s http://127.0.0.1:3110 | grep -q "Live Statechart Lifecycle" && echo "[PASS] Dashboard healthy"
+node --test evolution/builder/test/dashboard.test.ts
+```
+
+### Feature 5: Statechart Lifecycle & Formal TLA+ Invariants
+```bash
+node --test evolution/builder/test/statechart.test.ts
+node --test evolution/bench/test/formal.test.ts
+```
+
+## 4. Evidence
+Test runs log clean results with 0 failures:
+- Baseline benchmark JSON reports: `pass_rate: 1`, `overall_score: 1`.
+- TLC model checker confirms: `Model checking completed. No error has been found.`
+- HTTP dashboard responds with `200 OK` and contains active statechart and backlog status.
+
+## 5. Cleanup
+Stop background dashboard process if started:
+```bash
+if [ -n "$DASHBOARD_PID" ]; then
+  kill "$DASHBOARD_PID" 2>/dev/null || true
+fi
+```
