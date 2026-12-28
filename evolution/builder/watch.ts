@@ -25,6 +25,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, statSync, watch as fsWatch } from "node:fs";
 import { join } from "node:path";
 import { getLedgerPath } from "./ledger-path.ts";
+import { runReflection } from "./reflect.ts";
 import {
   parseNewEntries,
   dueForCycle,
@@ -126,6 +127,15 @@ async function main(): Promise<void> {
     if (scanning) return;
     scanning = true;
     try {
+      try {
+        const reflectRes = runReflection();
+        if (reflectRes.signalsEmitted > 0) {
+          log(`reflected ${reflectRes.signalsEmitted} out-of-band signals from Pi session transcripts`);
+        }
+      } catch (reflectErr) {
+        log(`reflection error (non-fatal): ${String(reflectErr)}`);
+      }
+
       if (!existsSync(LEDGER)) return;
       const content = readFileSync(LEDGER, "utf-8");
       const { entries, newOffset } = parseNewEntries(content, state.offset);
