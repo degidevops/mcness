@@ -25,7 +25,8 @@ This project-local skill formally verifies the state transitions, lock acquisiti
   - `evolution/builder/watch-core.ts`
   - `evolution/builder/enforce/admit.ts`
   - `evolution/builder/enforce/worktree-gate.ts`
-- **Last Synced Commit**: `094088d`
+  - `evolution/builder/enforce/deploy.ts`
+- **Last Synced Commit**: `499a764`
 
 ## How to Run Verification
 
