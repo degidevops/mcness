@@ -7,5 +7,6 @@ evolution/ledger/signals.jsonl
 # Status & log runtime watcher/builder lokal
 evolution/builder/*.lock
 evolution/builder/watch-state.json
+evolution/builder/reflect-state.json
 evolution/reports/watcher.log
 evolution/reports/cycle-state.json
