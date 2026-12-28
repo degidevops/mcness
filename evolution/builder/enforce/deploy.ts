@@ -1,13 +1,41 @@
 import { existsSync, mkdirSync, cpSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import type { CandidateProposal } from "../strategy/propose.ts";
 
 export interface DeployResult {
   deployed: boolean;
-  deployed_artifacts: Array<{ type: "skill" | "extension" | "rule"; path: string; target: string }>;
+  deployed_artifacts: Array<{ type: "skill" | "extension" | "rule" | "agent"; path: string; target: string }>;
+  dstack_sync?: { synced: boolean; error?: string };
   notification_file?: string;
   reasons: string[];
+}
+
+/**
+ * Detects the dstack repository root if mcness is running inside apps/mcness
+ * or via environment override MCNESS_DSTACK_ROOT.
+ */
+export function resolveDstackRoot(cwd: string = process.cwd()): string | null {
+  if (process.env.MCNESS_DSTACK_ROOT) {
+    return existsSync(process.env.MCNESS_DSTACK_ROOT) ? process.env.MCNESS_DSTACK_ROOT : null;
+  }
+  // Check parent of parent if cwd is apps/mcness
+  const candidateParent = join(cwd, "..", "..");
+  if (
+    existsSync(join(candidateParent, "skills")) &&
+    existsSync(join(candidateParent, "scripts", "sync.sh"))
+  ) {
+    return candidateParent;
+  }
+  const defaultPath = join(homedir(), "project", "dstack");
+  if (
+    existsSync(join(defaultPath, "skills")) &&
+    existsSync(join(defaultPath, "scripts", "sync.sh"))
+  ) {
+    return defaultPath;
+  }
+  return null;
 }
 
 /**
@@ -48,7 +76,7 @@ export function deployCandidate(
   candidate: CandidateProposal,
   piAgentRoot: string = getPiAgentRoot()
 ): DeployResult {
-  const deployedArtifacts: Array<{ type: "skill" | "extension" | "rule"; path: string; target: string }> = [];
+  const deployedArtifacts: Array<{ type: "skill" | "extension" | "rule" | "agent"; path: string; target: string }> = [];
   const reasons: string[] = [];
 
   for (const change of candidate.changes) {
@@ -130,6 +158,64 @@ export function deployCandidate(
     }
   }
 
+  // Two-way sync: If dstack repository root is detected, mirror artifacts into dstack and trigger sync.sh
+  let dstackSyncResult: { synced: boolean; error?: string } | undefined;
+  const dstackRoot = resolveDstackRoot(process.cwd());
+  if (dstackRoot && deployedArtifacts.length > 0) {
+    try {
+      for (const artifact of deployedArtifacts) {
+        if (artifact.type === "skill") {
+          const skillMatch = artifact.path.match(/(?:evolution\/artifacts\/)?skills\/([^/]+)/);
+          if (skillMatch) {
+            const skillName = skillMatch[1];
+            const dstackSkillDir = join(dstackRoot, "skills", skillName);
+            const dstackSkillFile = join(dstackSkillDir, "SKILL.md");
+            mkdirSync(dstackSkillDir, { recursive: true });
+            if (existsSync(artifact.target)) {
+              cpSync(artifact.target, dstackSkillFile);
+            }
+          }
+        } else if (artifact.type === "extension") {
+          const extMatch = artifact.path.match(/(?:evolution\/artifacts\/)?extensions\/([^/]+)/);
+          if (extMatch) {
+            const extName = extMatch[1];
+            const dstackExtDir = join(dstackRoot, "harnesses", "pi", "extensions", extName);
+            const fileName = artifact.path.split("/").pop() || "index.ts";
+            const dstackExtFile = join(dstackExtDir, fileName);
+            mkdirSync(dstackExtDir, { recursive: true });
+            if (existsSync(artifact.target)) {
+              cpSync(artifact.target, dstackExtFile);
+            }
+          }
+        } else if (artifact.type === "agent") {
+          const agentMatch = artifact.path.match(/(?:evolution\/artifacts\/|\.pi\/)?agents\/([^/]+)$/);
+          if (agentMatch) {
+            const agentFileName = agentMatch[1];
+            const dstackAgentFile = join(dstackRoot, "agents", agentFileName);
+            mkdirSync(join(dstackRoot, "agents"), { recursive: true });
+            if (existsSync(artifact.target)) {
+              cpSync(artifact.target, dstackAgentFile);
+            }
+          }
+        }
+      }
+
+      // Trigger dstack's centralized sync script if present
+      const syncScript = join(dstackRoot, "scripts", "sync.sh");
+      if (existsSync(syncScript)) {
+        execFileSync(syncScript, ["--harness", "pi"], {
+          cwd: dstackRoot,
+          stdio: "ignore",
+          env: process.env,
+        });
+      }
+      dstackSyncResult = { synced: true };
+    } catch (syncErr: unknown) {
+      const msg = syncErr instanceof Error ? syncErr.message : String(syncErr);
+      dstackSyncResult = { synced: false, error: msg };
+    }
+  }
+
   // If any artifacts deployed, broadcast notification for active sessions
   let notifyPath: string | undefined;
   if (deployedArtifacts.length > 0) {
@@ -144,6 +230,7 @@ export function deployCandidate(
   return {
     deployed: reasons.length === 0 && deployedArtifacts.length > 0,
     deployed_artifacts: deployedArtifacts,
+    dstack_sync: dstackSyncResult,
     notification_file: notifyPath,
     reasons,
   };
