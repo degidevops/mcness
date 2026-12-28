@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { deployCandidate } from "../enforce/deploy.ts";
@@ -56,6 +56,63 @@ test("deployCandidate: Gate G4 simulation — deploys skills and extensions to g
   } finally {
     if (prevHome !== undefined) process.env.MCNESS_HOME = prevHome;
     else delete process.env.MCNESS_HOME;
+  }
+});
+
+test("deployCandidate: Gate G4 + dstack sync — mirrors evolved artifacts into dstack and triggers sync.sh", () => {
+  const mockPiAgentRoot = mkdtempSync(join(tmpdir(), "pi-agent-root-sync-"));
+  const mockDstackRoot = mkdtempSync(join(tmpdir(), "dstack-root-"));
+  const prevDstack = process.env.MCNESS_DSTACK_ROOT;
+  process.env.MCNESS_DSTACK_ROOT = mockDstackRoot;
+
+  try {
+    // Setup mock dstack skeleton
+    mkdirSync(join(mockDstackRoot, "skills"), { recursive: true });
+    mkdirSync(join(mockDstackRoot, "agents"), { recursive: true });
+    mkdirSync(join(mockDstackRoot, "harnesses", "pi", "extensions"), { recursive: true });
+    mkdirSync(join(mockDstackRoot, "scripts"), { recursive: true });
+
+    // Dummy sync.sh
+    const syncScriptPath = join(mockDstackRoot, "scripts", "sync.sh");
+    writeFileSync(syncScriptPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+    const candidate: CandidateProposal = {
+      id: "cand-deploy-dstack",
+      target_layer: "L3",
+      trigger_signature: "sig-dstack-sync",
+      title: "Deploy Multi-Artifact to dstack",
+      description: "Deploys to pi and mirrors into dstack",
+      changes: [
+        {
+          path: "evolution/artifacts/skills/dstack-skill/SKILL.md",
+          action: "create",
+          content: "---\nname: dstack-skill\ndescription: Tested skill\n---\n# Content\n",
+        },
+        {
+          path: "evolution/artifacts/extensions/dstack-ext/index.ts",
+          action: "create",
+          content: "export default function(pi) { /* dstack ext */ }",
+        },
+        {
+          path: "evolution/artifacts/agents/dstack-agent.md",
+          action: "create",
+          content: "# Role: dstack agent",
+        },
+      ],
+      explanation: "Full dstack integration test",
+    };
+
+    const result = deployCandidate(candidate, mockPiAgentRoot);
+    assert.equal(result.deployed, true);
+    assert.ok(result.dstack_sync?.synced);
+
+    // Assert files mirrored into dstack repository structure
+    assert.ok(existsSync(join(mockDstackRoot, "skills", "dstack-skill", "SKILL.md")));
+    assert.ok(existsSync(join(mockDstackRoot, "harnesses", "pi", "extensions", "dstack-ext", "index.ts")));
+    assert.ok(existsSync(join(mockDstackRoot, "agents", "dstack-agent.md")));
+  } finally {
+    if (prevDstack !== undefined) process.env.MCNESS_DSTACK_ROOT = prevDstack;
+    else delete process.env.MCNESS_DSTACK_ROOT;
   }
 });
 
