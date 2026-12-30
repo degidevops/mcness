@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { getPiAgentRoot } from "./deploy.ts";
+import { resolveSafePath } from "../path-safety.ts";
 
 export interface ArtifactUtilityRecord {
   artifact_id: string;
@@ -22,7 +23,8 @@ export function loadUtilityRegistry(registryPath?: string): ArtifactUtilityRecor
   const p = registryPath ?? join(process.cwd(), "evolution", "reports", "utility-registry.json");
   if (!existsSync(p)) return [];
   try {
-    return JSON.parse(readFileSync(p, "utf8")) as ArtifactUtilityRecord[];
+    const parsed = JSON.parse(readFileSync(p, "utf8"));
+    return Array.isArray(parsed) ? (parsed as ArtifactUtilityRecord[]) : [];
   } catch {
     return [];
   }
@@ -30,7 +32,7 @@ export function loadUtilityRegistry(registryPath?: string): ArtifactUtilityRecor
 
 export function saveUtilityRegistry(records: ArtifactUtilityRecord[], registryPath?: string): void {
   const p = registryPath ?? join(process.cwd(), "evolution", "reports", "utility-registry.json");
-  const dir = join(p, "..");
+  const dir = dirname(p);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(p, JSON.stringify(records, null, 2), "utf8");
 }
@@ -82,10 +84,9 @@ export function pruneArtifacts(options: {
       decommissioned.push(r.artifact_id);
       reasons.push(`${r.artifact_id}: ${decommissionReason}`);
 
-      // Delete from ~/.pi/agent/skills/ or ~/.pi/agent/extensions/
       const subDir = r.type === "skill" ? "skills" : "extensions";
-      const targetPath = join(piAgentRoot, subDir, r.artifact_id);
-      if (existsSync(targetPath)) {
+      const targetPath = resolveSafePath(piAgentRoot, join(subDir, r.artifact_id));
+      if (targetPath && existsSync(targetPath)) {
         try {
           rmSync(targetPath, { recursive: true, force: true });
         } catch {

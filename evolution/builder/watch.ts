@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Evolution watcher daemon (L3, out-of-band) — the missing automation link.
+ * Evolution watcher daemon (L3, out-of-band).
  *
- * Tails evolution/ledger/signals.jsonl; when the in-band recorder appends a
- * trigger-worthy checkpoint (idle / turns / fallback), runs one evolution
- * cycle (run-cycle.ts) in THIS out-of-band process — respecting the min-gap,
- * lock files, and the constitutional caps enforced inside admit.ts.
+ * Scans Pi session transcripts via the out-of-band reflector; when pending
+ * assistant turns hit idle/turns/fallback triggers, runs one evolution cycle
+ * (run-cycle.ts) in THIS out-of-band process, respecting the min-gap, lock
+ * files, and constitutional caps enforced inside admit.ts.
  *
  * Usage:
  *   node evolution/builder/watch.ts              # daemon (default)
@@ -15,28 +15,22 @@
  *
  * Runtime files (gitignored): evolution/builder/watch.lock (watcher pidfile),
  * evolution/builder/cycle.lock (cycle mutex), evolution/builder/watch-state.json
- * (scan offset + last cycle ts), evolution/reports/watcher.log.
- *
- * Auto-start: the signal-recorder extension spawns this script (detached) on
- * session_start; the lockfile makes that idempotent. Kill-switch:
- * EV_WATCHER_AUTOSTART=0.
+ * (last cycle ts), ~/.mcness/reflect-state.json (cursor + pending turns),
+ * evolution/reports/watcher.log.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, statSync, watch as fsWatch } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, watch as fsWatch } from "node:fs";
 import { join } from "node:path";
-import { getLedgerPath } from "./ledger-path.ts";
-import { runReflection } from "./reflect.ts";
+import { runReflection, loadReflectState, resetPendingTurns, getSessionsRoot } from "./reflect.ts";
 import {
-  parseNewEntries,
-  dueForCycle,
+  evaluateTriggers,
   acquireLock,
   releaseLock,
   DEFAULT_MIN_GAP_MINUTES,
-  type ScanState,
+  type WatchState,
 } from "./watch-core.ts";
 
 const ROOT = process.cwd();
-const LEDGER = getLedgerPath(ROOT);
 const DIR_BUILDER = join(ROOT, "evolution", "builder");
 const STATE_PATH = join(DIR_BUILDER, "watch-state.json");
 const WATCH_LOCK = join(DIR_BUILDER, "watch.lock");
@@ -63,29 +57,28 @@ function log(msg: string): void {
   if (!IF_DUE) console.log(line);
 }
 
-function loadState(): ScanState {
+function loadState(): WatchState {
   try {
-    const raw = JSON.parse(readFileSync(STATE_PATH, "utf-8")) as ScanState;
-    if (typeof raw.offset === "number" && typeof raw.lastCycleTs === "string" || raw.lastCycleTs === null) {
-      return { offset: raw.offset, lastCycleTs: raw.lastCycleTs };
+    const raw = JSON.parse(readFileSync(STATE_PATH, "utf-8")) as { lastCycleTs?: unknown };
+    if (typeof raw.lastCycleTs === "string" || raw.lastCycleTs === null) {
+      return { lastCycleTs: raw.lastCycleTs };
     }
   } catch {
-    /* fallthrough → bootstrap */
+    /* fallthrough → fresh state */
   }
-  // Bootstrap: only watch entries appended from now on.
-  const offset = existsSync(LEDGER) ? statSync(LEDGER).size : 0;
-  return { offset, lastCycleTs: null };
+  return { lastCycleTs: null };
 }
 
-function saveState(state: ScanState): void {
+function saveState(state: WatchState): void {
   try {
+    mkdirSync(DIR_BUILDER, { recursive: true });
     writeFileSync(STATE_PATH, JSON.stringify(state) + "\n");
   } catch {
     /* non-fatal */
   }
 }
 
-async function runCycle(state: ScanState): Promise<void> {
+async function runCycle(state: WatchState): Promise<void> {
   if (!acquireLock(CYCLE_LOCK)) {
     log("cycle already running elsewhere (cycle.lock held) — skipping");
     return;
@@ -100,6 +93,7 @@ async function runCycle(state: ScanState): Promise<void> {
     log(`cycle FAILED: ${String(err)}`);
   } finally {
     releaseLock(CYCLE_LOCK);
+    resetPendingTurns();
     state.lastCycleTs = new Date().toISOString();
     saveState(state);
   }
@@ -120,7 +114,7 @@ async function main(): Promise<void> {
 
   const state = loadState();
   saveState(state);
-  log(`watcher up (pid ${process.pid}, ${DRY_RUN ? "dry-run" : "apply"}, min-gap ${Math.round(MIN_GAP_MS / 60000)}m, offset ${state.offset})`);
+  log(`watcher up (pid ${process.pid}, ${DRY_RUN ? "dry-run" : "apply"}, min-gap ${Math.round(MIN_GAP_MS / 60000)}m)`);
 
   let scanning = false;
   async function scan(): Promise<void> {
@@ -136,25 +130,15 @@ async function main(): Promise<void> {
         log(`reflection error (non-fatal): ${String(reflectErr)}`);
       }
 
-      if (!existsSync(LEDGER)) return;
-      const content = readFileSync(LEDGER, "utf-8");
-      const { entries, newOffset } = parseNewEntries(content, state.offset);
-      if (newOffset !== state.offset) {
-        state.offset = newOffset;
-        saveState(state);
-      }
-      if (dueForCycle(state, entries, Date.now(), MIN_GAP_MS)) {
-        const triggers = entries.filter((e) => e.type === "checkpoint").map((e) => String(e.detail?.family));
-        log(`trigger checkpoint(s) observed: ${[...new Set(triggers)].join(", ")}`);
+      const reflectState = loadReflectState();
+      const trigger = evaluateTriggers(reflectState.sessions, state.lastCycleTs, Date.now(), {
+        minGapMs: MIN_GAP_MS,
+      });
+      if (trigger.due) {
+        log(`reflection trigger(s): ${trigger.reasons.join(", ")}`);
         await runCycle(state);
-        if (IF_DUE) {
-          releaseLock(WATCH_LOCK);
-          process.exit(0);
-        }
-      } else if (IF_DUE && entries.some((e) => e.type === "checkpoint")) {
-        log("checkpoint(s) present but min-gap not elapsed — no cycle");
-        releaseLock(WATCH_LOCK);
-        process.exit(0);
+      } else if (IF_DUE) {
+        log("no reflection trigger due — no cycle");
       }
     } catch (err) {
       log(`scan error: ${String(err)}`);
@@ -163,26 +147,27 @@ async function main(): Promise<void> {
     }
   }
 
-  // Event-driven: inotify via fs.watch, debounced.
-  try {
-    fsWatch(LEDGER, () => {
-      setTimeout(() => void scan(), 500);
-    });
-  } catch (err) {
-    log(`fs.watch unavailable (${String(err)}) — falling back to interval polling`);
+  for (const watchRoot of [getSessionsRoot(), join(ROOT, ".pi", "swarm", "teams")]) {
+    try {
+      if (existsSync(watchRoot)) {
+        fsWatch(watchRoot, () => {
+          setTimeout(() => void scan(), 500);
+        });
+      }
+    } catch (err) {
+      log(`fs.watch unavailable on ${watchRoot} (${String(err)}) — falling back to interval polling`);
+    }
   }
 
-  // Safety net: interval rescan (covers fs.watch gaps on Android/Termux).
   const interval = setInterval(() => void scan(), 5 * 60 * 1000);
   interval.unref?.();
 
-  // Initial scan (picks up checkpoints written while the watcher was down).
   await scan();
 
   if (IF_DUE) {
-    log("--if-due: nothing due");
+    log("--if-due: completed");
     releaseLock(WATCH_LOCK);
-    process.exit(0); // fs.watch handle would keep the loop alive otherwise
+    process.exit(0);
   }
 
   const shutdown = (): void => {

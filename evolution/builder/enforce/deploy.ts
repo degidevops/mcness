@@ -1,47 +1,51 @@
-import { existsSync, mkdirSync, cpSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, cpSync, writeFileSync, appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import type { CandidateProposal } from "../strategy/propose.ts";
+import { getMcnessHomeDir } from "../ledger-path.ts";
+import { resolveSafePath } from "../path-safety.ts";
+import { validateCandidatePolicy } from "./admit.ts";
+import { validateProposalArtifacts } from "./validate-artifact.ts";
 
 export interface DeployResult {
   deployed: boolean;
-  deployed_artifacts: Array<{ type: "skill" | "extension" | "rule" | "agent"; path: string; target: string }>;
+  deployed_artifacts: Array<{
+    type: "skill" | "extension" | "rule" | "agent";
+    path: string;
+    target: string;
+    action: "create" | "modify" | "delete";
+  }>;
   dstack_sync?: { synced: boolean; error?: string };
   notification_file?: string;
   reasons: string[];
 }
 
-/**
- * Detects the dstack repository root if mcness is running inside apps/mcness
- * or via environment override MCNESS_DSTACK_ROOT.
- */
+interface Mutation {
+  target: string;
+  existed: boolean;
+  data?: Buffer;
+}
+
+function safeArtifactName(name: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) && name !== "." && name !== "..";
+}
+
 export function resolveDstackRoot(cwd: string = process.cwd()): string | null {
   if (process.env.MCNESS_DSTACK_ROOT) {
     return existsSync(process.env.MCNESS_DSTACK_ROOT) ? process.env.MCNESS_DSTACK_ROOT : null;
   }
-  // Check parent of parent if cwd is apps/mcness
   const candidateParent = join(cwd, "..", "..");
-  if (
-    existsSync(join(candidateParent, "skills")) &&
-    existsSync(join(candidateParent, "scripts", "sync.sh"))
-  ) {
+  if (existsSync(join(candidateParent, "skills")) && existsSync(join(candidateParent, "scripts", "sync.sh"))) {
     return candidateParent;
   }
   const defaultPath = join(homedir(), "project", "dstack");
-  if (
-    existsSync(join(defaultPath, "skills")) &&
-    existsSync(join(defaultPath, "scripts", "sync.sh"))
-  ) {
+  if (existsSync(join(defaultPath, "skills")) && existsSync(join(defaultPath, "scripts", "sync.sh"))) {
     return defaultPath;
   }
   return null;
 }
 
-/**
- * Resolves the destination root for global pi agent artifacts.
- * Defaults to ~/.pi/agent, but overridable for testing via MCNESS_PI_AGENT_ROOT.
- */
 export function getPiAgentRoot(): string {
   if (process.env.MCNESS_PI_AGENT_ROOT) {
     return process.env.MCNESS_PI_AGENT_ROOT;
@@ -49,186 +53,297 @@ export function getPiAgentRoot(): string {
   return join(homedir(), ".pi", "agent");
 }
 
-/**
- * Writes a non-blocking notification into ~/.mcness/notifications.jsonl
- * which live sessions and extensions can read without blocking the user.
- */
 export function broadcastNotification(notice: { type: string; title: string; details: string; patch_id?: string }): string {
-  const notifyDir = process.env.MCNESS_HOME ? join(process.env.MCNESS_HOME, ".mcness") : join(homedir(), ".mcness");
+  const notifyDir = getMcnessHomeDir();
   if (!existsSync(notifyDir)) {
     mkdirSync(notifyDir, { recursive: true });
   }
   const notifyFile = join(notifyDir, "notifications.jsonl");
-  const entry = {
-    ts: new Date().toISOString(),
-    ...notice,
-  };
+  const entry = { ts: new Date().toISOString(), ...notice };
   appendFileSync(notifyFile, JSON.stringify(entry) + "\n", "utf8");
   return notifyFile;
 }
 
-/**
- * Deploys approved candidate changes from mcness repository into the global ~/.pi/agent/ directory.
- * - Skills: evolution/artifacts/skills/<name> -> ~/.pi/agent/skills/<name>
- * - Extensions: evolution/artifacts/extensions/<name> -> ~/.pi/agent/extensions/<name>
- */
+function recordUtilityArtifacts(
+  root: string,
+  artifacts: Array<{
+    type: "skill" | "extension" | "rule" | "agent";
+    path: string;
+    target: string;
+    action: "create" | "modify" | "delete";
+  }>
+): void {
+  const regPath = join(root, "evolution", "reports", "utility-registry.json");
+  let records: Array<Record<string, unknown>> = [];
+  if (existsSync(regPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(regPath, "utf8"));
+      if (Array.isArray(parsed)) records = parsed;
+    } catch {
+      records = [];
+    }
+  }
+  const now = new Date().toISOString();
+  for (const artifact of artifacts) {
+    if (artifact.type !== "skill" && artifact.type !== "extension") continue;
+    const match = artifact.path.match(/\/(?:skills|extensions)\/([^/]+)/);
+    if (!match || !safeArtifactName(match[1])) continue;
+    const id = match[1];
+    if (records.some((r) => r.artifact_id === id && r.type === artifact.type)) continue;
+    records.push({
+      artifact_id: id,
+      type: artifact.type,
+      installed_at: now,
+      invocations: 0,
+      regressions_attributed: 0,
+      status: "active",
+    });
+  }
+  mkdirSync(dirname(regPath), { recursive: true });
+  writeFileSync(regPath, JSON.stringify(records, null, 2) + "\n", "utf8");
+}
+
 export function deployCandidate(
   candidate: CandidateProposal,
-  piAgentRoot: string = getPiAgentRoot()
+  piAgentRoot: string = getPiAgentRoot(),
+  root: string = process.cwd(),
+  recordUtility: boolean = false
 ): DeployResult {
-  const deployedArtifacts: Array<{ type: "skill" | "extension" | "rule" | "agent"; path: string; target: string }> = [];
+  const policyReasons = [...validateCandidatePolicy(candidate), ...validateProposalArtifacts(candidate).reasons];
+  if (policyReasons.length > 0) {
+    return { deployed: false, deployed_artifacts: [], reasons: policyReasons };
+  }
+  const deployedArtifacts: Array<{
+    type: "skill" | "extension" | "rule" | "agent";
+    path: string;
+    target: string;
+    action: "create" | "modify" | "delete";
+  }> = [];
   const reasons: string[] = [];
+  const mutations: Mutation[] = [];
+  const seenTargets = new Set<string>();
+
+  const backupTarget = (target: string): void => {
+    if (seenTargets.has(target)) return;
+    seenTargets.add(target);
+    mutations.push({
+      target,
+      existed: existsSync(target),
+      data: existsSync(target) ? readFileSync(target) : undefined,
+    });
+  };
+  const restoreAll = (): void => {
+    for (const m of [...mutations].reverse()) {
+      try {
+        if (m.existed) {
+          mkdirSync(dirname(m.target), { recursive: true });
+          writeFileSync(m.target, m.data ?? Buffer.alloc(0));
+        } else if (existsSync(m.target)) {
+          rmSync(m.target, { force: true });
+        }
+      } catch {
+        // Best-effort rollback
+      }
+    }
+  };
+  const writeArtifact = (target: string, change: CandidateProposal["changes"][number]): void => {
+    backupTarget(target);
+    mkdirSync(dirname(target), { recursive: true });
+    if (change.content !== undefined) {
+      writeFileSync(target, change.content, "utf8");
+    } else {
+      const source = resolveSafePath(root, change.path);
+      if (!source || !existsSync(source)) throw new Error(`Source file not found: ${change.path}`);
+      cpSync(source, target);
+    }
+  };
 
   for (const change of candidate.changes) {
-    if (change.action === "delete") continue;
-
-    // 1. Skill deployment
-    // e.g. evolution/artifacts/skills/auto-test/SKILL.md or skills/auto-test/SKILL.md
-    const skillMatch = change.path.match(/(?:evolution\/artifacts\/)?skills\/([^/]+)/);
-    if (skillMatch && change.path.endsWith("SKILL.md")) {
+    if (!resolveSafePath(root, change.path) && change.action !== "delete") {
+      reasons.push(`Unsafe artifact path rejected: ${change.path}`);
+      continue;
+    }
+    const skillMatch = change.path.match(/(?:evolution\/artifacts\/)?skills\/([^/]+)\/SKILL\.md$/);
+    if (skillMatch) {
       const skillName = skillMatch[1];
-      const targetSkillDir = join(piAgentRoot, "skills", skillName);
-      const targetSkillFile = join(targetSkillDir, "SKILL.md");
-
+      if (!safeArtifactName(skillName)) {
+        reasons.push(`Unsafe skill name rejected: ${skillName}`);
+        continue;
+      }
+      const target = resolveSafePath(piAgentRoot, join("skills", skillName, "SKILL.md"));
+      if (!target) {
+        reasons.push(`Unsafe skill target rejected: ${skillName}`);
+        continue;
+      }
       try {
-        mkdirSync(targetSkillDir, { recursive: true });
-        if (change.content !== undefined) {
-          writeFileSync(targetSkillFile, change.content, "utf8");
-        } else if (existsSync(change.path)) {
-          cpSync(change.path, targetSkillFile);
+        if (change.action === "delete") {
+          backupTarget(target);
+          rmSync(target, { force: true });
+        } else {
+          writeArtifact(target, change);
         }
-        deployedArtifacts.push({ type: "skill", path: change.path, target: targetSkillFile });
+        deployedArtifacts.push({ type: "skill", path: change.path, target, action: change.action });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        reasons.push(`Failed to deploy skill ${skillName}: ${msg}`);
+        reasons.push(`Failed to deploy skill ${skillName}: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;
     }
 
-    // 2. Extension deployment
-    // e.g. evolution/artifacts/extensions/auto-guard/index.ts or extensions/auto-guard/index.ts
-    const extMatch = change.path.match(/(?:evolution\/artifacts\/)?extensions\/([^/]+)/);
+    const extMatch = change.path.match(/(?:evolution\/artifacts\/)?extensions\/([^/]+)\/(.+)$/);
     if (extMatch) {
       const extName = extMatch[1];
-      const targetExtDir = join(piAgentRoot, "extensions", extName);
-      const fileName = change.path.split("/").pop() || "index.ts";
-      const targetExtFile = join(targetExtDir, fileName);
-
+      const fileName = extMatch[2];
+      if (!safeArtifactName(extName) || !resolveSafePath(piAgentRoot, join("extensions", extName, fileName))) {
+        reasons.push(`Unsafe extension artifact rejected: ${change.path}`);
+        continue;
+      }
+      const target = resolveSafePath(piAgentRoot, join("extensions", extName, fileName));
+      if (!target) continue;
       try {
-        mkdirSync(targetExtDir, { recursive: true });
-        if (change.content !== undefined) {
-          writeFileSync(targetExtFile, change.content, "utf8");
-        } else if (existsSync(change.path)) {
-          cpSync(change.path, targetExtFile);
+        if (change.action === "delete") {
+          backupTarget(target);
+          rmSync(target, { force: true });
+        } else {
+          writeArtifact(target, change);
         }
-        deployedArtifacts.push({ type: "extension", path: change.path, target: targetExtFile });
+        deployedArtifacts.push({ type: "extension", path: change.path, target, action: change.action });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        reasons.push(`Failed to deploy extension ${extName}: ${msg}`);
+        reasons.push(`Failed to deploy extension ${extName}: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;
     }
 
-    // 3. Swarm Agent role deployment
-    // e.g. evolution/artifacts/agents/db-auditor.md or .pi/agents/db-auditor.md
     const agentMatch = change.path.match(/(?:evolution\/artifacts\/|\.pi\/)?agents\/([^/]+)$/);
     if (agentMatch) {
       const agentFileName = agentMatch[1];
-      const targetAgentDir = join(piAgentRoot, "agents");
-      const targetAgentFile = join(targetAgentDir, agentFileName);
-
+      if (!safeArtifactName(agentFileName) || !agentFileName.endsWith(".md")) {
+        reasons.push(`Unsafe or non-Markdown agent name rejected: ${agentFileName}`);
+        continue;
+      }
+      const target = resolveSafePath(piAgentRoot, join("agents", agentFileName));
+      if (!target) {
+        reasons.push(`Unsafe agent target rejected: ${agentFileName}`);
+        continue;
+      }
       try {
-        mkdirSync(targetAgentDir, { recursive: true });
-        if (change.content !== undefined) {
-          writeFileSync(targetAgentFile, change.content, "utf8");
-        } else if (existsSync(change.path)) {
-          cpSync(change.path, targetAgentFile);
+        if (change.action === "delete") {
+          backupTarget(target);
+          rmSync(target, { force: true });
+        } else {
+          writeArtifact(target, change);
         }
-        deployedArtifacts.push({ type: "agent", path: change.path, target: targetAgentFile });
+        deployedArtifacts.push({ type: "agent", path: change.path, target, action: change.action });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        reasons.push(`Failed to deploy agent spec ${agentFileName}: ${msg}`);
+        reasons.push(`Failed to deploy agent spec ${agentFileName}: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;
     }
 
-    // 4. Rule deployment (AGENTS.md stays repo-local in mcness git, but can notify)
     if (change.path === "AGENTS.md") {
-      deployedArtifacts.push({ type: "rule", path: change.path, target: "mcness/AGENTS.md" });
+      deployedArtifacts.push({
+        type: "rule",
+        path: change.path,
+        target: "mcness/AGENTS.md",
+        action: change.action,
+      });
     }
   }
 
-  // Two-way sync: If dstack repository root is detected, mirror artifacts into dstack and trigger sync.sh
   let dstackSyncResult: { synced: boolean; error?: string } | undefined;
-  const dstackRoot = resolveDstackRoot(process.cwd());
+  const dstackRoot = resolveDstackRoot(root);
   if (dstackRoot && deployedArtifacts.length > 0) {
     try {
       for (const artifact of deployedArtifacts) {
-        if (artifact.type === "skill") {
-          const skillMatch = artifact.path.match(/(?:evolution\/artifacts\/)?skills\/([^/]+)/);
-          if (skillMatch) {
-            const skillName = skillMatch[1];
-            const dstackSkillDir = join(dstackRoot, "skills", skillName);
-            const dstackSkillFile = join(dstackSkillDir, "SKILL.md");
-            mkdirSync(dstackSkillDir, { recursive: true });
-            if (existsSync(artifact.target)) {
-              cpSync(artifact.target, dstackSkillFile);
-            }
-          }
-        } else if (artifact.type === "extension") {
-          const extMatch = artifact.path.match(/(?:evolution\/artifacts\/)?extensions\/([^/]+)/);
-          if (extMatch) {
-            const extName = extMatch[1];
-            const dstackExtDir = join(dstackRoot, "harnesses", "pi", "extensions", extName);
-            const fileName = artifact.path.split("/").pop() || "index.ts";
-            const dstackExtFile = join(dstackExtDir, fileName);
-            mkdirSync(dstackExtDir, { recursive: true });
-            if (existsSync(artifact.target)) {
-              cpSync(artifact.target, dstackExtFile);
-            }
-          }
-        } else if (artifact.type === "agent") {
-          const agentMatch = artifact.path.match(/(?:evolution\/artifacts\/|\.pi\/)?agents\/([^/]+)$/);
-          if (agentMatch) {
-            const agentFileName = agentMatch[1];
-            const dstackAgentFile = join(dstackRoot, "agents", agentFileName);
-            mkdirSync(join(dstackRoot, "agents"), { recursive: true });
-            if (existsSync(artifact.target)) {
-              cpSync(artifact.target, dstackAgentFile);
-            }
-          }
+        if (artifact.type === "rule") continue;
+        const match = artifact.path.match(/(?:evolution\/artifacts\/)?(?:skills|extensions|agents)\/([^/]+)/);
+        if (!match) continue;
+        const name = match[1];
+        if (!safeArtifactName(name)) throw new Error(`Unsafe dstack artifact name: ${name}`);
+        let relTarget: string;
+        if (artifact.type === "skill") relTarget = join("skills", name, "SKILL.md");
+        else if (artifact.type === "extension") relTarget = join("harnesses", "pi", "extensions", name, artifact.path.split("/").pop() || "index.ts");
+        else relTarget = join("agents", artifact.path.split("/").pop() || name);
+        const dest = resolveSafePath(dstackRoot, relTarget);
+        if (!dest) throw new Error(`Unsafe dstack target: ${relTarget}`);
+        backupTarget(dest);
+        if (artifact.action === "delete") {
+          rmSync(dest, { force: true });
+          continue;
         }
+        if (!existsSync(artifact.target)) {
+          throw new Error(`Deployed artifact missing for dstack mirror: ${artifact.target}`);
+        }
+        mkdirSync(dirname(dest), { recursive: true });
+        cpSync(artifact.target, dest);
       }
-
-      // Trigger dstack's centralized sync script if present
       const syncScript = join(dstackRoot, "scripts", "sync.sh");
       if (existsSync(syncScript)) {
         execFileSync(syncScript, ["--harness", "pi"], {
           cwd: dstackRoot,
           stdio: "ignore",
-          env: process.env,
+          env: { ...process.env, PI_AGENT_DIR: piAgentRoot },
         });
       }
       dstackSyncResult = { synced: true };
     } catch (syncErr: unknown) {
       const msg = syncErr instanceof Error ? syncErr.message : String(syncErr);
       dstackSyncResult = { synced: false, error: msg };
+      reasons.push(`dstack sync failed: ${msg}`);
     }
   }
 
-  // If any artifacts deployed, broadcast notification for active sessions
+  if (reasons.length > 0) {
+    restoreAll();
+    return { deployed: false, deployed_artifacts: [], dstack_sync: dstackSyncResult, reasons };
+  }
+
+  const utilityRegPath = join(root, "evolution", "reports", "utility-registry.json");
+  let utilitySnapshot: { existed: boolean; data?: Buffer } | null = null;
+  if (recordUtility && deployedArtifacts.length > 0) {
+    utilitySnapshot = {
+      existed: existsSync(utilityRegPath),
+      data: existsSync(utilityRegPath) ? readFileSync(utilityRegPath) : undefined,
+    };
+    try {
+      recordUtilityArtifacts(root, deployedArtifacts);
+    } catch (err: unknown) {
+      reasons.push(`Utility registry update failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   let notifyPath: string | undefined;
-  if (deployedArtifacts.length > 0) {
-    notifyPath = broadcastNotification({
-      type: "artifact_deployed",
-      title: `Evolved Artifact Deployed: ${candidate.title}`,
-      details: `Deployed ${deployedArtifacts.length} artifact(s) for signature ${candidate.trigger_signature}`,
-      patch_id: candidate.id,
-    });
+  if (reasons.length === 0 && deployedArtifacts.length > 0) {
+    try {
+      notifyPath = broadcastNotification({
+        type: "artifact_deployed",
+        title: `Evolved Artifact Deployed: ${candidate.title}`,
+        details: `Deployed ${deployedArtifacts.length} artifact(s) for signature ${candidate.trigger_signature}`,
+        patch_id: candidate.id,
+      });
+    } catch (err: unknown) {
+      reasons.push(`Notification failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (reasons.length > 0) {
+    restoreAll();
+    if (utilitySnapshot) {
+      try {
+        if (utilitySnapshot.existed) {
+          mkdirSync(dirname(utilityRegPath), { recursive: true });
+          writeFileSync(utilityRegPath, utilitySnapshot.data ?? Buffer.alloc(0));
+        } else if (existsSync(utilityRegPath)) {
+          rmSync(utilityRegPath, { force: true });
+        }
+      } catch {
+        // Best-effort registry rollback
+      }
+    }
+    return { deployed: false, deployed_artifacts: [], dstack_sync: dstackSyncResult, reasons };
   }
 
   return {
-    deployed: reasons.length === 0 && deployedArtifacts.length > 0,
+    deployed: deployedArtifacts.length > 0,
     deployed_artifacts: deployedArtifacts,
     dstack_sync: dstackSyncResult,
     notification_file: notifyPath,

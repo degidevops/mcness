@@ -1,6 +1,6 @@
 {
   "primary": "auto-route/gemini-4-carbon",
   "fallbacks": [],
-  "timeout_seconds": 900,
-  "max_retries": 15
+  "timeout_seconds": 180,
+  "max_retries": 2
 }

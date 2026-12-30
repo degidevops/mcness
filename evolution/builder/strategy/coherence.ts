@@ -14,6 +14,7 @@ export interface CoherenceReport {
   rules_total: number;
   rules_with_reason: number;
   rules_with_trace: number;
+  rules_with_reason_and_trace: number;
   findings: CoherenceFinding[];
   passed: boolean;
 }
@@ -37,6 +38,7 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
       rules_total: 0,
       rules_with_reason: 0,
       rules_with_trace: 0,
+      rules_with_reason_and_trace: 0,
       findings: [{ kind: "flag", rule: "AGENTS.md", detail: "AGENTS.md is missing" }],
       passed: false,
     };
@@ -46,13 +48,13 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
   const lines = raw.split("\n");
   // Trailing newline does not count as a content line
   const lineCount = lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
-  const budgetOk = lineCount < LINE_BUDGET;
+  const budgetOk = lineCount <= LINE_BUDGET;
 
   if (!budgetOk) {
     findings.push({
       kind: "flag",
       rule: "line-budget",
-      detail: `AGENTS.md has ${lineCount} lines; budget is < ${LINE_BUDGET}`,
+      detail: `AGENTS.md has ${lineCount} lines; budget is <= ${LINE_BUDGET}`,
     });
   }
 
@@ -61,6 +63,7 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
   let rulesTotal = 0;
   let rulesWithReason = 0;
   let rulesWithTrace = 0;
+  let rulesWithReasonAndTrace = 0;
 
   if (constraintsStart === -1) {
     findings.push({
@@ -76,7 +79,9 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
       if (!m) continue;
       rulesTotal++;
       const body = m[1];
-      if (/reason\s*:/i.test(body)) {
+      const hasReason = /reason\s*:/i.test(body);
+      const hasTrace = /(source\s*:|delivered|approved|EV-\d)/i.test(body);
+      if (hasReason) {
         rulesWithReason++;
       } else {
         findings.push({
@@ -85,14 +90,21 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
           detail: `Rule lacks a Reason: trace — "${body.slice(0, 60)}"`,
         });
       }
-      if (/reason\s*:/i.test(body)) rulesWithTrace++;
+      if (hasTrace) rulesWithTrace++;
+      if (hasReason && hasTrace) rulesWithReasonAndTrace++;
     }
   }
 
   // Decision log checks: every entry must start with a date and cite a source
   const decisionStart = lines.findIndex((l) => /^##\s+Decision log/i.test(l));
   const seenEntries = new Set<string>();
-  if (decisionStart !== -1) {
+  if (decisionStart === -1) {
+    findings.push({
+      kind: "flag",
+      rule: "decision-log",
+      detail: "No '## Decision log' section found in AGENTS.md",
+    });
+  } else {
     for (let i = decisionStart + 1; i < lines.length; i++) {
       const line = lines[i];
       if (/^##\s+/.test(line)) break;
@@ -133,6 +145,7 @@ export function reviewCoherence(root: string = process.cwd()): CoherenceReport {
     rules_total: rulesTotal,
     rules_with_reason: rulesWithReason,
     rules_with_trace: rulesWithTrace,
+    rules_with_reason_and_trace: rulesWithReasonAndTrace,
     findings,
     passed,
   };

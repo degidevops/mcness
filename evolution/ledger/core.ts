@@ -1,10 +1,9 @@
 /**
- * Signal recorder core — pure logic, no pi imports, unit-testable with node --test.
- * Part of EV-1 (see PLAN.md §EV-1, SPEC.md R-EV-01/R-EV-02).
- *
- * Invariants: append-only ledger; never mutates or blocks tool calls;
- * duplicate checkpoint triggers within the debounce window are suppressed.
+ * Signal ledger core — pure logic, no pi imports, unit-testable with node --test.
+ * Shared by the out-of-band reflector, watcher, benchmark tasks, and builder.
  */
+
+import { basename } from "node:path";
 
 export const SIGNAL_TYPES = [
   "tool_error",
@@ -15,9 +14,6 @@ export const SIGNAL_TYPES = [
   "checkpoint",
 ] as const;
 export type SignalType = (typeof SIGNAL_TYPES)[number];
-
-export const CHECKPOINT_FAMILIES = ["episode", "idle", "turns", "session", "fallback"] as const;
-export type CheckpointFamily = (typeof CHECKPOINT_FAMILIES)[number];
 
 export interface SwarmContext {
   agent?: string;
@@ -37,23 +33,18 @@ export interface SignalEntry {
   swarm?: SwarmContext;
 }
 
-/** Approved EV-1 defaults (SPEC.md §4.1 — do not change silently). */
 export const DEFAULTS = {
   idleMinutes: 15,
   turnThreshold: 20,
   fallbackHours: 6,
-  debounceSeconds: 60,
 } as const;
 
-/** Correction patterns (heuristic; false negatives preferred over noise). */
 export const CORRECTION_RE =
   /\b(that'?s?\s+(wrong|not\s+right|incorrect)|no,?\s+(that'?s|you)|bukan\s+itu|salah|you\s+mis(took|understood)|should\s+(be|have)\s+been|i\s+(didn'?t|do\s*n't)\s+(ask|want|say)|tolong\s+(jangan|ulangi|perbaiki)|revisi|undo|kembali(like)?kan)\b/i;
 
-/** Failed-check patterns in tool output (conservative). */
 export const FAILED_CHECK_RE =
   /\b(?:(?i:\d+\s+tests?\s+failed|assertionerror|error:\s|exit\s+code\s+[1-9]|build\s+failed|command\s+failed|npm\s+err!)|FAIL(?:ED|URE)?\b(?!\s*\d))/v;
 
-/** djb2-based stable hex signature. */
 export function hashSignature(input: string): string {
   let h = 5381;
   for (let i = 0; i < input.length; i++) {
@@ -62,17 +53,57 @@ export function hashSignature(input: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-export function readSwarmContext(env: NodeJS.ProcessEnv = process.env): SwarmContext | undefined {
-  const agent = env.PI_SWARM_AGENT || undefined;
-  const team = env.PI_SWARM_TEAM || undefined;
-  const taskId = env.PI_SWARM_TASK_ID || undefined;
-  const worktree = env.PI_SWARM_WORKTREE || undefined;
+export function readSwarmContext(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): SwarmContext | undefined {
+  const teamDir = env.PI_SWARM_TEAM_DIR?.trim() || undefined;
+  const agent = env.PI_SWARM_MATE?.trim() || env.PI_SWARM_AGENT?.trim() || undefined;
+  const team = env.PI_SWARM_TEAM?.trim() || (teamDir ? basename(teamDir) : undefined);
+  const taskId = env.PI_SWARM_TASK_ID?.trim() || undefined;
+  const worktree = env.PI_SWARM_WORKTREE?.trim() || (agent || team || taskId ? cwd : undefined);
 
-  if (!agent && !team && !taskId && !worktree) {
-    return undefined;
+  const context: SwarmContext = {};
+  if (agent) context.agent = agent;
+  if (team) context.team = team;
+  if (taskId) context.taskId = taskId;
+  if (worktree) context.worktree = worktree;
+  return Object.keys(context).length > 0 ? context : undefined;
+}
+
+/** Infer swarm metadata from pi-swarm-suite worker session layout and header cwd. */
+export function inferSwarmContextFromSession(
+  filePath: string,
+  sessionCwd?: string,
+): SwarmContext | undefined {
+  const parts = filePath.split(/[\\/]+/);
+  let team: string | undefined;
+  let taskId: string | undefined;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (parts[i] === "swarm" && parts[i + 1] === "teams" && parts[i + 3] === "sessions") {
+      team = parts[i + 2] || undefined;
+      taskId = parts[i + 4] || undefined;
+      break;
+    }
   }
 
-  return { agent, team, taskId, worktree };
+  let agent: string | undefined;
+  let worktree: string | undefined;
+  if (sessionCwd) {
+    const cwdParts = sessionCwd.split(/[\\/]+/);
+    const wtIdx = cwdParts.lastIndexOf("worktrees");
+    if (wtIdx >= 1 && cwdParts[wtIdx - 1] === "swarm") {
+      agent = cwdParts[wtIdx + 1] || undefined;
+      worktree = sessionCwd;
+    }
+  }
+
+  const context: SwarmContext = {};
+  if (agent) context.agent = agent;
+  if (team) context.team = team;
+  if (taskId) context.taskId = taskId;
+  if (worktree) context.worktree = worktree;
+  return Object.keys(context).length > 0 ? context : undefined;
 }
 
 export function makeEntry(
@@ -98,7 +129,6 @@ export function makeEntry(
   return entry;
 }
 
-/** Classify a finalized tool call (tool_execution_end event shape). */
 export function classifyToolEnd(
   event: { toolName: string; isError: boolean; result?: { content?: Array<{ type: string; text?: string }> } },
   sessionId: string,
@@ -129,10 +159,8 @@ export function classifyToolEnd(
   return null;
 }
 
-/** Rework tracker: emits once when the same tool+args signature repeats. */
 export class ReworkTracker {
   private seen = new Map<string, number>();
-  /** Returns a rework entry on the SECOND occurrence of a signature, else null. */
   observe(toolName: string, argsKey: string, sessionId: string): SignalEntry | null {
     const key = `${toolName}:${argsKey}`;
     const n = (this.seen.get(key) ?? 0) + 1;
@@ -142,33 +170,6 @@ export class ReworkTracker {
   }
 }
 
-/**
- * Checkpoint debounce: at most one trigger per family per window,
- * and identical reasons never fire twice inside the window.
- */
-export class Debouncer {
-  private last = new Map<string, number>(); // family -> epoch ms
-  private lastReason = new Map<string, string>(); // family -> reason
-  private windowMs: number;
-  constructor(windowMs: number = DEFAULTS.debounceSeconds * 1000) {
-    this.windowMs = windowMs;
-  }
-
-  /**
-   * Returns true if this family may fire now (window-based debounce).
-   * Duplicate-candidate suppression for identical signal signatures is the
-   * builder's job (EV-3); the recorder only prevents rapid re-fires.
-   */
-  allow(family: CheckpointFamily, reason: string, nowMs: number = Date.now()): boolean {
-    const lastAt = this.last.get(family);
-    if (lastAt !== undefined && nowMs - lastAt < this.windowMs) return false;
-    this.last.set(family, nowMs);
-    this.lastReason.set(family, reason);
-    return true;
-  }
-}
-
-/** Validate a ledger line against SCHEMA.md. */
 export function validateEntry(line: string): { ok: boolean; error?: string } {
   let e: unknown;
   try {

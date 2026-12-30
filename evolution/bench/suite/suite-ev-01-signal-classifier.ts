@@ -1,4 +1,4 @@
-import { FAILED_CHECK_RE, CORRECTION_RE } from "../../../.pi/extensions/signal-recorder/core.ts";
+import { FAILED_CHECK_RE, CORRECTION_RE } from "../../ledger/core.ts";
 
 export async function runTask() {
   const tests = [

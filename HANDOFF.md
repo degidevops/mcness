@@ -17,12 +17,19 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - `evolution/builder/dashboard.ts` berjalan di `http://127.0.0.1:3110`.
   - Menampilkan: (1) Antrean Masalah Backlog, (2) Status In-Flight Daemon, (3) Riwayat Patch Selesai & Notifikasi Global, (4) Status Caps & Live Logs.
   - Auto-refresh 5 detik, zero external dependency.
-- **Kondisi Test Suite Saat Ini**: **65 / 65 tests passing cleanly**.
-- **Swarm Integration (2026-12-27)**:
-  - Pilar 1 (Input): Swarm-aware signal ingestion dengan metadata env (`PI_SWARM_*`) & perpanjangan skema ledger.
-  - Pilar 2 (Strategy): `SwarmProposalSynthesizer` pipeline 3-agent (Researcher -> Planner -> Reviewer) dengan auto fallback ke `HeadlessPiSynthesizer`.
-  - Pilar 3 (Enforce): Evaluasi gate terisolasi di git worktree (`worktree-gate.ts`) bebas residu workspace.
-  - Pilar 4 (Deploy): Dukungan dan validasi artefak role swarm agent (`agents/*.md`) di `validate-artifact.ts` dan `deploy.ts`.
+- **Kondisi Test Suite Saat Ini**: **79 / 79 tests passing cleanly**.
+- **Out-of-Band Reflector (2026-12-29)**:
+  - `.pi/extensions/signal-recorder/` dan symlink `~/.pi/agent/extensions/mcness-recorder` telah dihapus total.
+  - Core schema & classifier pindah ke `evolution/ledger/core.ts`; reflector `evolution/builder/reflect.ts` memindai transkrip sesi pi JSONL secara out-of-band (byte-safe cursor, pending turns, dukungan `--no-extensions`).
+  - Watcher sekarang memakai trigger `pendingTurns` dari refleksi transkrip (idle 15m / turns 20 / fallback 6h, min-gap 10m), bukan tail checkpoint ledger.
+  - Swarm worker sessions under `<root>/.pi/swarm/teams/**/sessions/**` ikut dipindai; metadata `swarm` `{agent, team, taskId, worktree}` diinferensi dari layout path + session `cwd` dan ditulis ke ledger.
+  - Unit tests: `evolution/ledger/test/core.test.ts` (10), `evolution/builder/test/reflect.test.ts` (9), `evolution/builder/test/watch.test.ts` (8).
+- **Swarm + dstack Integration (2026-12-30, completed)**:
+  - Pilar 1 (Input): `readSwarmContext()` membaca env pi-swarm-suite nyata (`PI_SWARM_MATE`, `PI_SWARM_TEAM_DIR`, `PI_SWARM_TASK_ID`) dan inferensi sesi worker (`inferSwarmContextFromSession`) dengan propagasi `swarm` ke entry ledger.
+  - Pilar 2 (Strategy): `run-cycle.ts` default produksi memakai `createDefaultSwarmSynthesizer()` (Researcher -> Planner -> Reviewer via `pi -p --model ... --no-extensions`) dengan fallback `HeadlessPiSynthesizer`.
+  - Pilar 3 (Enforce): Gate selalu worktree-isolated (`worktree-gate.ts`), opsi dead `useIsolatedWorktree` dihapus.
+  - Pilar 4 (Deploy): Validasi agent spec ketat (frontmatter `name`/`description`, opsional `tier`, body prompt non-empty, wajib `.md`), deploy ke `~/.pi/agent/agents/`, mirror dstack termasuk deletion, dan `sync.sh` menerima `PI_AGENT_DIR`.
+  - Tests: total 79/79 pass (termasuk production swarm runner, swarm session reflection, dstack delete/mirror + `PI_AGENT_DIR`).
 - **Formal Verification (2026-12-27)**:
   - Spesifikasi kanonikal TLA+ (`McnessLifecycle.tla`) membuktikan 5 invarian konstitusi tanpa deadlock via TLC.
 - **Caps Relaxation (2026-12-27)**:
@@ -50,8 +57,8 @@ Sistem v2 dan integrasi swarm telah selesai sepenuhnya (delivered). Pengembangan
 ## 3. Perintah Verifikasi Cepat
 
 ```bash
-# Jalankan seluruh test suite yang ada (65 tests)
-node --test .pi/extensions/signal-recorder/test/ evolution/bench/test/ evolution/builder/test/
+# Jalankan seluruh test suite yang ada (79 tests)
+node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Jalankan benchmark deterministik
 node evolution/builder/run-bench.ts

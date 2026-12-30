@@ -2,7 +2,7 @@
 
 - **Author**: mcness Core Team
 - **Created**: 2026-12-25
-- **Status**: Accepted
+- **Status**: Accepted (amended 2026-12-29: out-of-band transcript reflector replaces the in-band recorder extension; limits aligned with `evolution/constitution/caps.yaml`)
 - **Target Release**: mcness v2.0.0
 
 ---
@@ -25,16 +25,15 @@ Currently, mcness v1:
 ## 3. Technical Design
 
 ```
-[ In-Band: Any Terminal Project Directory ]
- Session Start ──► Global Signal Recorder (.pi/extensions/signal-recorder/)
-                           │
-                           ▼ (Append only)
-               ~/.mcness/signals.jsonl
+[ Any Terminal Project Directory ]
+ Pi Session ──► ~/.pi/agent/sessions/*.jsonl (transcripts on disk)
                            │
 [ Out-of-Band: mcness Central Repository ]
+ Reflector (reflect.ts) ──► ~/.mcness/signals.jsonl (append-only)
+                           │
  Watcher Daemon (watch.ts) ──► Idle (15m) / Turns (20) / Fallback (6h)
                            │
-                           ▼ (Anti-storm min-gap: 45m)
+                           ▼ (Anti-storm min-gap: 10m)
  Pipeline Run (run-cycle.ts)
    ├── 1. Cluster Signals (cluster.ts) [threshold >= 2 occurrences]
    ├── 2. LLM Synthesis (strategy/propose-llm.ts)
@@ -99,6 +98,6 @@ The LLM must return a structured JSON proposal matching schema:
   }
   ```
 - **Cycle Time Limit**: 15 minutes hard timeout per cycle execution.
-- **Cycle Interval**: Minimum 45 minutes between autonomous reflection cycles.
-- **Patches Applied**: Maximum 1 patch per cycle; maximum 6 applied patches per 24-hour window.
+- **Cycle Interval**: Minimum 10 minutes between autonomous reflection cycles (`min_gap_minutes`).
+- **Patches Applied**: Maximum 100 candidate patches per cycle; maximum 1,000 applied patches per 7-day window.
 - **Watchdog Token Cap**: 500k tokens per cycle ceiling to terminate runaway processes without truncation.
