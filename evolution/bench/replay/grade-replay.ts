@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyToolEnd, CORRECTION_RE } from "../../../.pi/extensions/signal-recorder/core.ts";
+import { classifyToolEnd, CORRECTION_RE } from "../../ledger/core.ts";
 
 export async function runTask() {
   const replayPath = join(process.cwd(), "evolution/bench/replay/replay-session-events.jsonl");

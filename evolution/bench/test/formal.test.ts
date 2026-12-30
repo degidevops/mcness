@@ -4,7 +4,7 @@ import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-test("TLA+ formal verification: TLC checks McnessLifecycle model and proves all 5 invariants", (t) => {
+test("TLA+ formal verification: TLC checks McnessLifecycle model and proves 4 named invariants", (t) => {
   const root = process.cwd();
   const tlaPath = join(root, "evolution/constitution/formal/McnessLifecycle.tla");
   const cfgPath = join(root, "evolution/constitution/formal/McnessLifecycle.cfg");

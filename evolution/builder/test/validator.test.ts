@@ -60,7 +60,8 @@ test("validateProposalArtifacts: validates swarm agent specs correctly", () => {
       {
         path: "evolution/artifacts/agents/code-reviewer.md",
         action: "create",
-        content: "# Role: Code Reviewer\nYou review code for race conditions and safety invariants.",
+        content:
+          "---\nname: code-reviewer\ndescription: Reviews code for race conditions\ntier: worker\n---\n\nYou review code for race conditions and safety invariants.",
       },
     ],
     explanation: "New role",
@@ -79,6 +80,32 @@ test("validateProposalArtifacts: validates swarm agent specs correctly", () => {
     ],
   };
   assert.equal(validateProposalArtifacts(invalidAgentProposal).valid, false);
+
+  const missingDescription = {
+    ...validAgentProposal,
+    id: "cand-swarm-agent-no-desc",
+    changes: [
+      {
+        path: "evolution/artifacts/agents/code-reviewer.md",
+        action: "create" as const,
+        content: "---\nname: code-reviewer\n---\n\nBody only.",
+      },
+    ],
+  };
+  assert.equal(validateProposalArtifacts(missingDescription).valid, false);
+
+  const nonMarkdownAgent = {
+    ...validAgentProposal,
+    id: "cand-swarm-agent-json",
+    changes: [
+      {
+        path: "evolution/artifacts/agents/code-reviewer.json",
+        action: "create" as const,
+        content: JSON.stringify({ name: "code-reviewer" }),
+      },
+    ],
+  };
+  assert.equal(validateProposalArtifacts(nonMarkdownAgent).valid, false);
 });
 
 test("validateExtensionSyntax: valid JS passes and invalid syntax fails", () => {
@@ -149,7 +176,7 @@ test("runSmokeTest: Gate G3 simulation — rejects skill that fails runtime disc
       {
         path: "evolution/artifacts/skills/broken/SKILL.md",
         action: "create",
-        content: `invalid frontmatter without delimiters`,
+        content: `---\nname: broken\ndescription: Broken skill runtime\n---\nBody`,
       },
     ],
     explanation: "should be rejected",

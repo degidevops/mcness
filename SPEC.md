@@ -23,20 +23,22 @@ Provide an automated, out-of-band evolutionary loop that observes coding frictio
 +-------------------------------------------------------------------------+
 |                  HOST ENVIRONMENT (Any Project Workspace)               |
 |                                                                         |
-|  Active pi Session                                                      |
-|   └── Global Extension (.pi/extensions/signal-recorder/)                |
+|  Active pi Session (transcripts ~/.pi/agent/sessions/*.jsonl)           |
 |         │                                                               |
-|         ▼ (passive append)                                              |
+|         ▼ (transcript files on disk)                                    |
+|  Out-of-Band Reflector (evolution/builder/reflect.ts)                   |
+|         │ (append-only signals)                                        |
+|         ▼                                                               |
 |  Global Ledger (~/.mcness/signals.jsonl)                                |
 +-------------------------------------------------------------------------+
                                     │
-                                    │ (incremental tail)
+                                    │ (transcript scan + pending turns)
                                     ▼
 +-------------------------------------------------------------------------+
 |                 CENTRAL MCNESS REPO (evolution/builder/)                 |
 |                                                                         |
 |  Watcher Daemon (watch.ts)                                              |
-|   ├── Anti-storm Gate: min-gap 45m                                      |
+|   ├── Anti-storm Gate: min-gap 10m                                      |
 |   └── Triggers: idle (15m), turns (20), fallback (6h)                   |
 |         │                                                               |
 |         ▼                                                               |
@@ -101,11 +103,12 @@ Configured in `evolution/constitution/models.json`:
 
 | Parameter | Limit | Enforcement Point |
 |---|---|---|
-| Wall-clock timeout | 15 minutes per cycle | Process kill watchdog |
-| Anti-storm interval | Minimum 45 minutes between runs | `watch-core.ts` `dueForCycle` |
-| Maximum patches | 1 patch per cycle | `run-cycle.ts` |
-| Daily throughput | Maximum 6 cycles per 24 hours | `enforce/admit.ts` daily audit ledger |
-| Watchdog token ceiling | 500,000 tokens per cycle | `caps.yaml` (prevents runaway loops) |
+| Wall-clock timeout | 30 minutes per cycle | `caps.yaml` `max_wall_time_minutes` |
+| Anti-storm interval | Minimum 10 minutes between runs | `watch-core.ts` `evaluateTriggers` |
+| Maximum candidate patches | 100 per cycle | `enforce/admit.ts` (`caps.yaml`) |
+| Daily throughput | Maximum 1,000 cycles per 24 hours | `enforce/admit.ts` daily audit ledger |
+| Weekly applied patches | Maximum 1,000 per 7 days | `enforce/admit.ts` weekly audit ledger |
+| Watchdog token ceiling | 500,000 tokens per cycle; 10,000,000 weekly | `caps.yaml` (prevents runaway loops) |
 
 ---
 

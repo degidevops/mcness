@@ -17,18 +17,18 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 
 ## Arsitektur & Komponen
 
-1. **In-Band Signal Recorder (`.pi/extensions/signal-recorder/`)**:
-   - Berjalan transparan di dalam sesi kerja pi.
-   - Perekam pasif (notification-only, mengembalikan `undefined` pada seluruh hook).
-   - Menangkap sinyal `tool_error`, `user_correction`, `failed_check`, `rework`, dan 5 famili `checkpoint` (`episode`, `idle`, `turns`, `session`, `fallback`).
-   - Menyimpan ke append-only ledger `evolution/ledger/signals.jsonl`.
+1. **Out-of-Band Session Reflector & Ledger (`evolution/ledger/core.ts`, `evolution/builder/reflect-core.ts`, `evolution/builder/reflect.ts`)**:
+   - Berjalan di luar sesi kerja pi; membaca transkrip sesi JSONL under `~/.pi/agent/sessions/` dan sesi worker pi-swarm-suite under `.pi/swarm/teams/**/sessions/**` (tetap bekerja meski sesi memakai `--no-extensions`).
+   - Menangkap `tool_error`, `failed_check`, `rework`, capability denial, verifikasi dangkal, dan koreksi user eksplisit/implisit.
+   - Menyimpan ke append-only ledger `~/.mcness/signals.jsonl` (pure core schema di `evolution/ledger/core.ts`), dengan metadata `swarm` (`agent`, `team`, `taskId`, `worktree`) untuk sesi worker.
+   - Tidak ada extension atau symlink di sesi kerja; tidak ada overhead in-band.
 
 2. **Out-of-Band Watcher Daemon (`evolution/builder/watch.ts` & `watch-core.ts`)**:
    - Berjalan di background di luar sesi coding interaktif.
-   - Memantau ledger secara inkremental tanpa membebani sistem.
-   - Terpicu secara otomatis oleh checkpoint `idle` (15m), `turns` (20 turns), atau `fallback` (6h).
-   - Memiliki anti-storm rate limit (min-gap 30m) dan locking eksklusif (`watch.lock`, `cycle.lock`).
-   - Auto-spawn secara detached dan idempotent saat sesi pi dimulai via `session_start`.
+   - Menjalankan reflector untuk memindai transkrip sesi dan melacak `pendingTurns` per sesi.
+   - Terpicu oleh idle (15m), total turns (20), atau fallback interval (6h) sejak siklus terakhir.
+   - Memiliki anti-storm rate limit (min-gap 10m) dan locking eksklusif (`watch.lock`, `cycle.lock`).
+   - Dijalankan sebagai daemon atau one-shot `--if-due`; tidak di-auto-spawn dari sesi pi.
 
 3. **Deterministic Benchmark Runner (`evolution/builder/run-bench.ts`)**:
    - Menjalankan suite pengujian deterministik (`suite/`, `replay/`, `holdout/`).
@@ -36,10 +36,11 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 
 4. **Evolution Pipeline (`evolution/builder/run-cycle.ts`)**:
    - **Clustering (`cluster.ts`)**: Mengelompokkan sinyal error berulang ($\ge 2$ kali).
-   - **Strategy Proposal (`strategy/propose.ts`)**: Menyintesis proposal perbaikan L3.
+   - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`)**: Default produksi `SwarmProposalSynthesizer` 3-agent (Researcher → Planner → Reviewer) dengan fallback `HeadlessPiSynthesizer`; `run-cycle.ts` memilihnya kecuali synthesizer di-inject atau dry-run.
    - **Admission Control (`enforce/admit.ts`)**: Memfilter pelanggaran L1/L2 dan batas kuota `caps.yaml`.
    - **Evaluation Gate (`enforce/gate.ts`)**: Menolak kandidat jika menyebabkan penurunan skor atau regresi pada task manapun.
    - **Atomic Apply & Rollback (`enforce/apply.ts`, `enforce/rollback.ts`)**: Menerapkan patch dengan commit metadata terstruktur atau me-rollback jika terjadi anomali.
+   - **dstack Bridge (`enforce/deploy.ts`)**: Mirror artefak deployed (`skills/`, `extensions/`, `agents/`) ke repo dstack termasuk deletion, lalu menjalankan `scripts/sync.sh --harness pi` dengan `PI_AGENT_DIR` mengarah ke root `~/.pi/agent` (atau override).
 
 5. **Coherence Review & Report (`strategy/coherence.ts`, `report.ts`)**:
    - Menjaga kepatuhan `AGENTS.md` terhadap batas baris dan kejelasan alasan (*Reason trace*).
@@ -50,8 +51,8 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 ## Perintah Kerja
 
 ```bash
-# Menjalankan seluruh test suite (33 unit & integration tests)
-node --test .pi/extensions/signal-recorder/test/ evolution/bench/test/ evolution/builder/test/
+# Menjalankan seluruh test suite (79 unit & integration tests)
+node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Menjalankan benchmark runner deterministik
 node evolution/builder/run-bench.ts

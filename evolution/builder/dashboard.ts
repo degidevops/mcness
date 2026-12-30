@@ -10,9 +10,8 @@
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { readLedger, clusterSignals } from "./cluster.ts";
-import { getLedgerPath } from "./ledger-path.ts";
+import { getLedgerPath, getMcnessHomeDir } from "./ledger-path.ts";
 import { loadCaps } from "./enforce/admit.ts";
 
 import { readStateSnapshot, type StateSnapshot } from "./statechart.ts";
@@ -40,13 +39,25 @@ export interface DashboardData {
   recent_logs: string[];
 }
 
+function isLockAlive(lockPath: string): boolean {
+  if (!existsSync(lockPath)) return false;
+  try {
+    const pid = parseInt(readFileSync(lockPath, "utf-8").trim(), 10);
+    if (!Number.isFinite(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function collectDashboardData(root: string = process.cwd()): DashboardData {
   const watchLockPath = join(root, "evolution/builder/watch.lock");
   const cycleLockPath = join(root, "evolution/builder/cycle.lock");
   const statePath = join(root, "evolution/builder/watch-state.json");
   const logPath = join(root, "evolution/reports/watcher.log");
   const lkgPath = join(root, "evolution/reports/last-known-good.json");
-  const notifPath = join(homedir(), ".mcness", "notifications.jsonl");
+  const notifPath = join(getMcnessHomeDir(root), "notifications.jsonl");
 
   let lastCycleTs: string | null = null;
   if (existsSync(statePath)) {
@@ -107,8 +118,8 @@ export function collectDashboardData(root: string = process.cwd()): DashboardDat
 
   return {
     status: {
-      watcher_running: existsSync(watchLockPath),
-      cycle_running: existsSync(cycleLockPath),
+      watcher_running: isLockAlive(watchLockPath),
+      cycle_running: isLockAlive(cycleLockPath),
       last_cycle_ts: lastCycleTs,
       statechart: readStateSnapshot(root),
     },
@@ -241,15 +252,15 @@ export function renderDashboardHtml(data: DashboardData): string {
       <h2>
         <span>⚙️ Live Statechart Lifecycle</span>
         <span class="badge ${data.status.statechart.macro_state === "IDLE" ? "badge-ok" : "badge-warn"}">
-          ${data.status.statechart.macro_state}${data.status.statechart.micro_state !== "NONE" ? ` : ${data.status.statechart.micro_state}` : ""}
+          ${escapeHtml(data.status.statechart.macro_state)}${data.status.statechart.micro_state !== "NONE" ? ` : ${escapeHtml(data.status.statechart.micro_state)}` : ""}
         </span>
       </h2>
       <div style="display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 0.5rem; font-size: 0.85rem;">
-        <div><strong>Macro State:</strong> <code>${data.status.statechart.macro_state}</code></div>
-        <div><strong>Micro State:</strong> <code>${data.status.statechart.micro_state}</code></div>
-        ${data.status.statechart.current_candidate_id ? `<div><strong>Active Candidate:</strong> <code>${data.status.statechart.current_candidate_id}</code></div>` : ""}
-        <div><strong>PID:</strong> <code>${data.status.statechart.pid}</code></div>
-        <div><strong>Last Update:</strong> ${new Date(data.status.statechart.updated_at).toLocaleTimeString("id-ID")}</div>
+        <div><strong>Macro State:</strong> <code>${escapeHtml(data.status.statechart.macro_state)}</code></div>
+        <div><strong>Micro State:</strong> <code>${escapeHtml(data.status.statechart.micro_state)}</code></div>
+        ${data.status.statechart.current_candidate_id ? `<div><strong>Active Candidate:</strong> <code>${escapeHtml(String(data.status.statechart.current_candidate_id))}</code></div>` : ""}
+        <div><strong>PID:</strong> <code>${escapeHtml(String(data.status.statechart.pid))}</code></div>
+        <div><strong>Last Update:</strong> ${escapeHtml(new Date(data.status.statechart.updated_at).toLocaleTimeString("id-ID"))}</div>
       </div>
       ${data.status.statechart.details ? `<div style="margin-top: 0.5rem; color: var(--warn); font-size: 0.85rem;"><em>Note: ${escapeHtml(data.status.statechart.details)}</em></div>` : ""}
     </div>
@@ -283,10 +294,10 @@ export function renderDashboardHtml(data: DashboardData): string {
                     : b.type === "failed_check"
                     ? "badge-warn"
                     : "badge-ok"
-                }">${b.type}</span></td>
-                <td><code>${b.signature}</code></td>
-                <td><strong>${b.count}x</strong></td>
-                <td>${new Date(b.last_seen).toLocaleTimeString("id-ID")}</td>
+                }">${escapeHtml(b.type)}</span></td>
+                <td><code>${escapeHtml(b.signature)}</code></td>
+                <td><strong>${escapeHtml(String(b.count))}x</strong></td>
+                <td>${escapeHtml(new Date(b.last_seen).toLocaleTimeString("id-ID"))}</td>
                 <td><code style="font-size: 0.75rem;">${escapeHtml(
                   JSON.stringify(b.sample)
                 )}</code></td>
@@ -320,10 +331,10 @@ export function renderDashboardHtml(data: DashboardData): string {
             ${(data.completed.applied_patches as any[])
               .map(
                 (p) => `<tr>
-                <td><code>${p.patch_id}</code></td>
-                <td><code>${p.trigger_signature}</code></td>
-                <td><code>${(p.git_commit || "").slice(0, 7)}</code></td>
-                <td>${p.before_score} &rarr; ${p.after_score}</td>
+                <td><code>${escapeHtml(String(p.patch_id ?? ""))}</code></td>
+                <td><code>${escapeHtml(String(p.trigger_signature ?? ""))}</code></td>
+                <td><code>${escapeHtml(String(p.git_commit ?? "").slice(0, 7))}</code></td>
+                <td>${escapeHtml(String(p.before_score ?? ""))} &rarr; ${escapeHtml(String(p.after_score ?? ""))}</td>
               </tr>`
               )
               .join("")}

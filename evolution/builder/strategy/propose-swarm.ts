@@ -1,7 +1,31 @@
+import { execFileSync } from "node:child_process";
 import type { SignalCluster } from "../cluster.ts";
 import type { CandidateProposal } from "./propose.ts";
 import type { ProposalSynthesizer } from "./synthesizer-interface.ts";
 import { HeadlessPiSynthesizer, extractProposalJson, type ModelsConfig, loadModelsConfig } from "./propose-llm.ts";
+
+const MAX_SWARM_TIMEOUT_MS = 180_000;
+
+/** Production Pi-backed runner for one swarm role turn. */
+export function createDefaultSwarmAgentRunner(config: ModelsConfig = loadModelsConfig()): SwarmAgentRunner {
+  const model = config.primary;
+  return async (_agent, prompt, timeoutMs) => {
+    const bin = process.env.MCNESS_PI_BIN || process.env.PI_SWARM_PI_BIN || "pi";
+    const timeout = Math.max(1, Math.min(timeoutMs || MAX_SWARM_TIMEOUT_MS, MAX_SWARM_TIMEOUT_MS));
+    return execFileSync(bin, ["-p", "--model", model, "--no-extensions", prompt], {
+      encoding: "utf8",
+      timeout,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  };
+}
+
+/** Production 3-role swarm synthesizer with automatic Headless fallback. */
+export function createDefaultSwarmSynthesizer(
+  config: ModelsConfig = loadModelsConfig(),
+): SwarmProposalSynthesizer {
+  return new SwarmProposalSynthesizer(createDefaultSwarmAgentRunner(config), undefined, config);
+}
 
 export interface SwarmAgentRunner {
   (agent: "researcher" | "planner" | "reviewer", prompt: string, timeoutMs: number): Promise<string>;
@@ -21,7 +45,7 @@ Cluster:
 - Signature: ${cluster.signature}
 - Type: ${cluster.type}
 - Count: ${cluster.count}
-- Samples: ${JSON.stringify(cluster.samples.slice(0, 3), null, 2)}
+- Samples: ${JSON.stringify((cluster.sample_details ?? (cluster as { samples?: Array<Record<string, unknown>> }).samples ?? []).slice(0, 3), null, 2)}
 ${context ? `- Context: ${JSON.stringify(context, null, 2)}` : ""}
 
 Provide a concise technical assessment:
@@ -91,6 +115,7 @@ export class SwarmProposalSynthesizer implements ProposalSynthesizer {
   private readonly runner?: SwarmAgentRunner;
   private readonly fallbackSynthesizer: HeadlessPiSynthesizer;
   private readonly config: ModelsConfig;
+  private lastTokensUsed = 0;
 
   constructor(
     runner?: SwarmAgentRunner,
@@ -102,7 +127,12 @@ export class SwarmProposalSynthesizer implements ProposalSynthesizer {
     this.fallbackSynthesizer = fallbackSynthesizer ?? new HeadlessPiSynthesizer(this.config);
   }
 
+  getLastTokenUsage(): number {
+    return this.lastTokensUsed + (this.fallbackSynthesizer.getLastTokenUsage?.() ?? 0);
+  }
+
   async synthesize(cluster: SignalCluster, context?: Record<string, unknown>): Promise<CandidateProposal | null> {
+    this.lastTokensUsed = 0;
     if (!cluster.qualifies_for_patch) {
       return null;
     }
@@ -112,23 +142,26 @@ export class SwarmProposalSynthesizer implements ProposalSynthesizer {
       return this.fallbackSynthesizer.synthesize(cluster, context);
     }
 
-    const timeoutMs = (this.config.timeout_seconds ?? 90) * 1000;
+    const timeoutMs = Math.min(Math.max(1, (this.config.timeout_seconds ?? 90) * 1000), 180_000);
 
     try {
       // Step 1: Researcher agent investigates the friction cluster
       const researchPrompt = buildResearcherPrompt(cluster, context);
       const researchFindings = await this.runner("researcher", researchPrompt, timeoutMs);
+      this.lastTokensUsed += Math.ceil((researchPrompt.length + researchFindings.length) / 4);
 
       // Step 2: Planner agent formulates candidate proposal
       const plannerPrompt = buildPlannerPrompt(cluster, researchFindings);
       const plannerOutput = await this.runner("planner", plannerPrompt, timeoutMs);
+      this.lastTokensUsed += Math.ceil((plannerPrompt.length + plannerOutput.length) / 4);
 
       // Step 3: Reviewer agent verifies constitutional compliance
       const reviewerPrompt = buildReviewerPrompt(plannerOutput);
       const reviewerOutput = await this.runner("reviewer", reviewerPrompt, timeoutMs);
+      this.lastTokensUsed += Math.ceil((reviewerPrompt.length + reviewerOutput.length) / 4);
 
       if (reviewerOutput.trim().startsWith("REJECTED")) {
-        return null;
+        return this.fallbackSynthesizer.synthesize(cluster, context);
       }
 
       const proposal = extractProposalJson(reviewerOutput) ?? extractProposalJson(plannerOutput);

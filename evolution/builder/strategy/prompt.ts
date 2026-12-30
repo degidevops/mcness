@@ -20,8 +20,10 @@ ${context ? `### Additional Context:\n${JSON.stringify(context, null, 2)}\n` : "
 2. The proposal can target:
    - Rule updates (AGENTS.md, keeping it under 60 lines with Reason traces).
    - A skill file (e.g. evolution/artifacts/skills/<name>/SKILL.md).
-   - An extension file (e.g. evolution/artifacts/extensions/<name>/index.ts or .pi/extensions/signal-recorder/).
-3. Output MUST be valid JSON and NOTHING ELSE (no markdown wrap, no conversational prose, no thinking outside json).
+   - An extension file (e.g. evolution/artifacts/extensions/<name>/index.ts or evolution/ledger/core.ts).
+3. Every "create" or "modify" change MUST include the COMPLETE replacement file content in the content field (never send a diff-only modify; diff is informational only and is ignored). "delete" must omit content. Paths must be repo-relative and must not contain '..' or absolute paths.
+4. Never run shell commands to discover state; rely only on the cluster data above. Do not claim tests or benchmarks ran unless the gate actually runs them.
+5. Output MUST be valid JSON and NOTHING ELSE (no markdown wrap, no conversational prose, no thinking outside json).
 
 ### Output Schema:
 {
@@ -34,8 +36,8 @@ ${context ? `### Additional Context:\n${JSON.stringify(context, null, 2)}\n` : "
     {
       "path": "path/to/target/file",
       "action": "modify" | "create" | "delete",
-      "content": "Full content if create, or replacement content",
-      "diff": "Optional diff or patch notes"
+      "content": "Complete file content (required for create/modify, omitted for delete)",
+      "diff": "Optional informational notes; ignored by apply"
     }
   ],
   "explanation": "Why this change solves the failure without regressions"

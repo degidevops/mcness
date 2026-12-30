@@ -2,14 +2,20 @@ import { readLedger, clusterSignals } from "./cluster.ts";
 import { getLedgerPath } from "./ledger-path.ts";
 import { synthesizeProposal } from "./strategy/propose.ts";
 import type { ProposalSynthesizer } from "./strategy/synthesizer-interface.ts";
-import { admitCandidate } from "./enforce/admit.ts";
-import { evaluateGate, type GateDecision } from "./enforce/gate.ts";
+import type { CandidateProposal } from "./strategy/propose.ts";
+import { admitCandidate, loadCaps } from "./enforce/admit.ts";
 import { evaluateInIsolatedWorktree } from "./enforce/worktree-gate.ts";
-import { runBench } from "./run-bench.ts";
+import { runBench, type BenchRunSummary } from "./run-bench.ts";
 import { applyPatchCommit } from "./enforce/apply.ts";
 import { executeRollback } from "./enforce/rollback.ts";
+import { pruneArtifacts } from "./enforce/prune.ts";
 import { deployCandidate } from "./enforce/deploy.ts";
 import { writeStateSnapshot, recoverFromCrashIfNeeded } from "./statechart.ts";
+import {
+  appendCycleLog,
+  computeCycleHistoryState,
+  readAppliedSignatures,
+} from "./cycle-log.ts";
 
 export interface CycleReport {
   timestamp: string;
@@ -27,142 +33,329 @@ export interface CycleOptions {
   dryRun?: boolean;
   root?: string;
   synthesizer?: ProposalSynthesizer;
-  useIsolatedWorktree?: boolean;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 export async function runEvolutionCycle(options: CycleOptions = {}): Promise<CycleReport> {
   const root = options.root ?? process.cwd();
+  const dryRun = options.dryRun === true;
   const notes: string[] = [];
+  const startedAt = Date.now();
+  const cycleId = `cycle-${startedAt.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const setState = (snapshot: Parameters<typeof writeStateSnapshot>[0]): void => {
+    if (!dryRun) writeStateSnapshot(snapshot, root);
+  };
 
-  // 0. Crash Recovery check before cycle starts
-  const recovery = recoverFromCrashIfNeeded(root);
-  if (recovery.recovered && recovery.note) {
-    notes.push(recovery.note);
-  }
-
-  writeStateSnapshot({ macro_state: "READING_LEDGER", micro_state: "NONE" }, root);
-
-  // Default to HeadlessPiSynthesizer if no custom synthesizer was provided
-  let synthesizer = options.synthesizer;
-  if (!synthesizer) {
-    try {
-      const { HeadlessPiSynthesizer } = await import("./strategy/propose-llm.ts");
-      synthesizer = new HeadlessPiSynthesizer();
-    } catch {
-      /* fallback to heuristic */
-    }
-  }
-
-  // 1. Read ledger & cluster
-  const entries = readLedger(getLedgerPath(root));
-  const clusters = clusterSignals(entries, 2);
-  const qualifying = clusters.filter((c) => c.qualifies_for_patch);
-
-  notes.push(`Found ${clusters.length} clusters (${qualifying.length} qualify for patch).`);
-
+  let clusters: ReturnType<typeof clusterSignals> = [];
+  let qualifying: ReturnType<typeof clusterSignals> = [];
   let proposalsGenerated = 0;
   let admittedCount = 0;
   let appliedCount = 0;
   let rejectedCount = 0;
   let rollbackOccurred = false;
+  let tokensUsedThisCycle = 0;
+  let cycleStatus: "completed" | "failed" = "completed";
 
-  // 2. Baseline check before attempting patches
-  writeStateSnapshot({ macro_state: "EVALUATING_BASELINE", micro_state: "NONE" }, root);
-  const baseline = await runBench("HEAD");
-  if (baseline.pass_rate < 1.0) {
-    writeStateSnapshot({ macro_state: "RECOVERING", micro_state: "NONE" }, root);
-    notes.push(`Current harness has regressions (pass_rate ${baseline.pass_rate} < 1.0). Checking if rollback is needed.`);
-    const rb = executeRollback("Active rule set regressed benchmark", root);
-    if (rb.rolled_back) {
-      rollbackOccurred = true;
-      notes.push(`Automatic rollback executed for patch ${rb.reverted_patch_id}: commit ${rb.target_commit}`);
+  const caps = loadCaps(root);
+  const history = computeCycleHistoryState(root, startedAt);
+  let patchesAppliedThisWeek = history.patchesAppliedThisWeek;
+
+  try {
+    if (history.cyclesToday >= caps.caps.daily.max_cycles) {
+      notes.push(`Daily cycle cap reached (${history.cyclesToday} >= ${caps.caps.daily.max_cycles}); skipping cycle.`);
+      return {
+        timestamp: new Date().toISOString(),
+        clusters_found: 0,
+        qualifying_clusters: 0,
+        proposals_generated: 0,
+        admitted_count: 0,
+        applied_count: 0,
+        rejected_count: 0,
+        rollback_occurred: false,
+        notes,
+      };
     }
-  }
 
-  writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "NONE" }, root);
-
-  // 3. Process qualifying clusters
-  for (const cluster of qualifying) {
-    writeStateSnapshot(
-      { macro_state: "PROCESSING_QUEUE", micro_state: "SYNTHESIZING", details: `Synthesizing proposal for ${cluster.signature}` },
-      root
-    );
-    const proposal = synthesizer ? await synthesizer.synthesize(cluster) : synthesizeProposal(cluster);
-    if (!proposal) continue;
-    proposalsGenerated++;
-
-    // Check admission control
-    writeStateSnapshot(
-      { macro_state: "PROCESSING_QUEUE", micro_state: "ADMITTING", current_candidate_id: proposal.id },
-      root
-    );
-    const admission = admitCandidate(proposal, { patchesAttemptedThisCycle: proposalsGenerated, patchesAppliedThisWeek: appliedCount }, root);
-    if (!admission.admitted) {
-      if (admission.deferred) {
-        writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "DEFERRED", current_candidate_id: proposal.id }, root);
-        notes.push(`Candidate ${proposal.id} DEFERRED to next batch: ${admission.reasons.join("; ")}`);
-      } else {
-        rejectedCount++;
-        writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "REJECTED", current_candidate_id: proposal.id }, root);
-        notes.push(`Candidate ${proposal.id} REJECTED by admission control: ${admission.reasons.join("; ")}`);
+    if (history.lastCycleTs) {
+      const elapsedMinutes = (startedAt - Date.parse(history.lastCycleTs)) / 60000;
+      if (Number.isFinite(elapsedMinutes) && elapsedMinutes < caps.caps.per_cycle.min_gap_minutes) {
+        notes.push(
+          `Minimum cycle gap not met (${elapsedMinutes.toFixed(1)} < ${caps.caps.per_cycle.min_gap_minutes} minutes); skipping cycle.`
+        );
+        return {
+          timestamp: new Date().toISOString(),
+          clusters_found: 0,
+          qualifying_clusters: 0,
+          proposals_generated: 0,
+          admitted_count: 0,
+          applied_count: 0,
+          rejected_count: 0,
+          rollback_occurred: false,
+          notes,
+        };
       }
-      continue;
-    }
-    admittedCount++;
-
-    if (options.dryRun) {
-      notes.push(`Candidate ${proposal.id} ADMITTED (dry-run mode; skipping gate & apply)`);
-      continue;
     }
 
-    // Run runtime verification & benchmark gate (isolated worktree by default to protect workspace)
-    writeStateSnapshot(
-      { macro_state: "PROCESSING_QUEUE", micro_state: "GATING", current_candidate_id: proposal.id },
-      root
-    );
-    let gateDecision: GateDecision;
-    if (options.useIsolatedWorktree !== false) {
-      const wtResult = await evaluateInIsolatedWorktree(baseline, proposal, { repoRoot: root });
-      gateDecision = wtResult.decision;
-    } else {
-      const afterBench = await runBench("HEAD");
-      gateDecision = evaluateGate(baseline, afterBench, 0.0, proposal);
-    }
-    if (!gateDecision.passed) {
-      rejectedCount++;
-      writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "REJECTED", current_candidate_id: proposal.id }, root);
-      notes.push(`Candidate ${proposal.id} REJECTED by evaluation gate: ${gateDecision.reasons.join("; ")}`);
-      continue;
+    if (!dryRun) {
+      const recovery = recoverFromCrashIfNeeded(root);
+      if (recovery.recovered && recovery.note) notes.push(recovery.note);
     }
 
-    // Apply patch
-    writeStateSnapshot(
-      { macro_state: "PROCESSING_QUEUE", micro_state: "APPLYING", current_candidate_id: proposal.id },
-      root
-    );
-    const applyRes = applyPatchCommit(proposal, gateDecision, root);
-    if (applyRes.success) {
-      appliedCount++;
-      notes.push(`Candidate ${proposal.id} successfully APPLIED: commit ${applyRes.commitHash}`);
-      // Deploy approved multi-artifacts globally to ~/.pi/agent/
-      writeStateSnapshot(
-        { macro_state: "PROCESSING_QUEUE", micro_state: "DEPLOYING", current_candidate_id: proposal.id },
-        root
+    setState({ macro_state: "READING_LEDGER", micro_state: "NONE" });
+
+    let synthesizer = options.synthesizer;
+    if (!synthesizer && !dryRun) {
+      try {
+        const llm = await import("./strategy/propose-llm.ts");
+        const config = llm.loadModelsConfig(root);
+        try {
+          const swarm = await import("./strategy/propose-swarm.ts");
+          synthesizer = swarm.createDefaultSwarmSynthesizer(config);
+        } catch (swarmErr: unknown) {
+          notes.push(`Swarm synthesizer unavailable; using HeadlessPiSynthesizer: ${errorMessage(swarmErr)}`);
+          synthesizer = new llm.HeadlessPiSynthesizer(config);
+        }
+      } catch (err: unknown) {
+        notes.push(`Headless synthesizer unavailable; using deterministic heuristic: ${errorMessage(err)}`);
+      }
+    }
+
+    const entries = readLedger(getLedgerPath(root));
+    clusters = clusterSignals(entries, 2);
+    qualifying = clusters.filter((c) => c.qualifies_for_patch);
+    notes.push(`Found ${clusters.length} clusters (${qualifying.length} qualify for patch).`);
+
+    const appliedSignatures = readAppliedSignatures(root);
+    const clustersToProcess = qualifying.filter((c) => {
+      if (appliedSignatures.has(c.signature)) {
+        notes.push(`Cluster ${c.signature} already has an applied patch; skipping.`);
+        return false;
+      }
+      return true;
+    });
+
+    setState({ macro_state: "EVALUATING_BASELINE", micro_state: "NONE" });
+    let baseline: BenchRunSummary = await runBench("HEAD", root);
+    if (baseline.pass_rate < 1.0) {
+      setState({ macro_state: "RECOVERING", micro_state: "NONE" });
+      notes.push(
+        `Current harness has regressions (pass_rate ${baseline.pass_rate} < 1.0). Checking if rollback is needed.`
       );
-      const deployRes = deployCandidate(proposal);
-      if (deployRes.deployed) {
-        notes.push(`Candidate ${proposal.id} DEPLOYED ${deployRes.deployed_artifacts.length} artifact(s) globally to pi agent`);
+      const rb = executeRollback("Active rule set regressed benchmark", root);
+      if (rb.rolled_back) {
+        rollbackOccurred = true;
+        notes.push(`Automatic rollback executed for patch ${rb.reverted_patch_id}: commit ${rb.target_commit}`);
+        baseline = await runBench("HEAD", root);
       }
-      writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "COMPLETED", current_candidate_id: proposal.id }, root);
-    } else {
-      rejectedCount++;
-      writeStateSnapshot({ macro_state: "PROCESSING_QUEUE", micro_state: "REJECTED", current_candidate_id: proposal.id }, root);
-      notes.push(`Candidate ${proposal.id} apply failed: ${applyRes.error}`);
+      if (baseline.pass_rate < 1.0) {
+        notes.push("Baseline still regresses after recovery; aborting patch cycle.");
+        return {
+          timestamp: new Date().toISOString(),
+          clusters_found: clusters.length,
+          qualifying_clusters: qualifying.length,
+          proposals_generated: proposalsGenerated,
+          admitted_count: admittedCount,
+          applied_count: appliedCount,
+          rejected_count: rejectedCount,
+          rollback_occurred: rollbackOccurred,
+          notes,
+        };
+      }
+    }
+
+    setState({ macro_state: "PROCESSING_QUEUE", micro_state: "NONE" });
+
+    for (const cluster of clustersToProcess) {
+      const wallTimeMinutes = (Date.now() - startedAt) / 60000;
+      if (
+        wallTimeMinutes >= caps.caps.per_cycle.max_wall_time_minutes ||
+        tokensUsedThisCycle >= caps.caps.per_cycle.max_tokens
+      ) {
+        notes.push(
+          `Per-cycle cap reached before cluster ${cluster.signature} (wall=${wallTimeMinutes.toFixed(2)}m, tokens=${tokensUsedThisCycle}); deferring remaining clusters.`
+        );
+        break;
+      }
+
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "SYNTHESIZING",
+        details: `Synthesizing proposal for ${cluster.signature}`,
+      });
+
+      let proposal: CandidateProposal | null = null;
+      if (dryRun && !synthesizer) {
+        proposal = synthesizeProposal(cluster);
+      } else {
+        proposal = synthesizer ? await synthesizer.synthesize(cluster, { root }) : null;
+        if (!proposal) proposal = synthesizeProposal(cluster);
+      }
+      tokensUsedThisCycle += synthesizer?.getLastTokenUsage?.() ?? 0;
+      if (!proposal) continue;
+
+      proposalsGenerated++;
+      const attemptedBefore = proposalsGenerated - 1;
+
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "ADMITTING",
+        current_candidate_id: proposal.id,
+      });
+      const admission = admitCandidate(
+        proposal,
+        {
+          patchesAttemptedThisCycle: attemptedBefore,
+          patchesAppliedThisWeek,
+          tokensUsedThisCycle,
+          tokensUsedThisWeek: history.tokensUsedThisWeek + tokensUsedThisCycle,
+          wallTimeMinutes: (Date.now() - startedAt) / 60000,
+          cyclesToday: history.cyclesToday,
+          lastCycleTs: history.lastCycleTs,
+          nowMs: Date.now(),
+        },
+        root,
+        { dryRun }
+      );
+      if (!admission.admitted) {
+        if (admission.deferred) {
+          setState({
+            macro_state: "PROCESSING_QUEUE",
+            micro_state: "DEFERRED",
+            current_candidate_id: proposal.id,
+          });
+          notes.push(`Candidate ${proposal.id} DEFERRED to next batch: ${admission.reasons.join("; ")}`);
+        } else {
+          rejectedCount++;
+          setState({
+            macro_state: "PROCESSING_QUEUE",
+            micro_state: "REJECTED",
+            current_candidate_id: proposal.id,
+          });
+          notes.push(`Candidate ${proposal.id} REJECTED by admission control: ${admission.reasons.join("; ")}`);
+        }
+        continue;
+      }
+      admittedCount++;
+
+      if (dryRun) {
+        notes.push(`Candidate ${proposal.id} ADMITTED (dry-run mode; skipping gate & apply)`);
+        continue;
+      }
+
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "GATING",
+        current_candidate_id: proposal.id,
+      });
+      const wtResult = await evaluateInIsolatedWorktree(baseline, proposal, { repoRoot: root });
+      const gateDecision = wtResult.decision;
+      if (!gateDecision.passed) {
+        rejectedCount++;
+        setState({
+          macro_state: "PROCESSING_QUEUE",
+          micro_state: "REJECTED",
+          current_candidate_id: proposal.id,
+        });
+        notes.push(`Candidate ${proposal.id} REJECTED by evaluation gate: ${gateDecision.reasons.join("; ")}`);
+        continue;
+      }
+
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "APPLYING",
+        current_candidate_id: proposal.id,
+      });
+      const applyRes = applyPatchCommit(proposal, gateDecision, root);
+      if (!applyRes.success) {
+        rejectedCount++;
+        setState({
+          macro_state: "PROCESSING_QUEUE",
+          micro_state: "REJECTED",
+          current_candidate_id: proposal.id,
+        });
+        notes.push(`Candidate ${proposal.id} apply failed: ${applyRes.error}`);
+        continue;
+      }
+
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "DEPLOYING",
+        current_candidate_id: proposal.id,
+      });
+      const deployRes = deployCandidate(proposal, undefined, root, true);
+      if (!deployRes.deployed) {
+        const rb = executeRollback(proposal.id, root);
+        rollbackOccurred = true;
+        rejectedCount++;
+        setState({
+          macro_state: "PROCESSING_QUEUE",
+          micro_state: "REJECTED",
+          current_candidate_id: proposal.id,
+        });
+        notes.push(
+          `Candidate ${proposal.id} DEPLOY failed (${deployRes.reasons.join("; ")}); rollback ${rb.rolled_back ? "executed" : "failed"}`
+        );
+        continue;
+      }
+
+      appliedCount++;
+      patchesAppliedThisWeek++;
+      notes.push(
+        `Candidate ${proposal.id} successfully APPLIED: commit ${applyRes.commitHash}; DEPLOYED ${deployRes.deployed_artifacts.length} artifact(s)`
+      );
+      try {
+        const pruned = pruneArtifacts({ repoRoot: root });
+        if (pruned.pruned_count > 0) {
+          notes.push(`Pruned ${pruned.pruned_count} decommissioned artifact(s): ${pruned.decommissioned.join(", ")}`);
+        }
+      } catch (err: unknown) {
+        notes.push(`Artifact prune check failed: ${errorMessage(err)}`);
+      }
+      setState({
+        macro_state: "PROCESSING_QUEUE",
+        micro_state: "COMPLETED",
+        current_candidate_id: proposal.id,
+      });
+
+      try {
+        baseline = await runBench("HEAD", root);
+      } catch (err: unknown) {
+        notes.push(`Post-apply baseline refresh failed: ${errorMessage(err)}`);
+      }
+    }
+  } catch (err: unknown) {
+    cycleStatus = "failed";
+    notes.push(`Cycle failed: ${errorMessage(err)}`);
+  } finally {
+    if (!dryRun) {
+      setState({ macro_state: "FINALIZING", micro_state: "NONE" });
+      setState({ macro_state: "IDLE", micro_state: "NONE" });
+      const wallTimeMinutes = (Date.now() - startedAt) / 60000;
+      try {
+        appendCycleLog(
+          {
+            ts: new Date().toISOString(),
+            cycle_id: cycleId,
+            status: cycleStatus,
+            proposals_generated: proposalsGenerated,
+            admitted_count: admittedCount,
+            applied_count: appliedCount,
+            rejected_count: rejectedCount,
+            rollback_occurred: rollbackOccurred,
+            tokens_used: tokensUsedThisCycle,
+            wall_time_minutes: Number(wallTimeMinutes.toFixed(4)),
+            notes,
+          },
+          root
+        );
+      } catch (err: unknown) {
+        notes.push(`Cycle log write failed: ${errorMessage(err)}`);
+      }
     }
   }
-
-  writeStateSnapshot({ macro_state: "FINALIZING", micro_state: "NONE" }, root);
-  writeStateSnapshot({ macro_state: "IDLE", micro_state: "NONE" }, root);
 
   return {
     timestamp: new Date().toISOString(),

@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import type { SignalCluster } from "../cluster.ts";
 import {
   SwarmProposalSynthesizer,
+  createDefaultSwarmSynthesizer,
   buildResearcherPrompt,
   buildPlannerPrompt,
   buildReviewerPrompt,
   type SwarmAgentRunner,
 } from "../strategy/propose-swarm.ts";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CandidateProposal } from "./propose.ts";
 
 const mockQualifyingCluster: SignalCluster = {
@@ -109,6 +113,73 @@ test("SwarmProposalSynthesizer: rejects proposal if Reviewer returns REJECTED an
   const synth = new SwarmProposalSynthesizer(mockRunner, mockFallback);
   const res = await synth.synthesize(mockQualifyingCluster);
   assert.equal(res, null);
+});
+
+test("createDefaultSwarmSynthesizer: production runner invokes pi for all three roles", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "mcness-swarm-pi-"));
+  const logPath = join(tmp, "calls.log");
+  const fakePi = join(tmp, "pi");
+  const proposal: CandidateProposal = {
+    id: "cand-prod-swarm",
+    target_layer: "L3",
+    trigger_signature: "test_cluster_sig",
+    title: "Production swarm run",
+    description: "desc",
+    changes: [
+      {
+        path: "evolution/artifacts/skills/prod-helper/SKILL.md",
+        action: "create",
+        content: "---\nname: prod-helper\ndescription: Prod helper\n---\n# Prod Helper",
+      },
+    ],
+    explanation: "exp",
+  };
+  writeFileSync(
+    fakePi,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const prompt = args[args.length - 1];
+const role = prompt.includes("RESEARCHER agent") ? "researcher" : prompt.includes("PLANNER agent") ? "planner" : "reviewer";
+fs.appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify({ role, args }) + "\\n");
+if (role === "researcher") process.stdout.write("root cause findings");
+else process.stdout.write(process.env.FAKE_PI_PROPOSAL);
+`,
+    { mode: 0o755 },
+  );
+
+  const prevBin = process.env.MCNESS_PI_BIN;
+  const prevLog = process.env.FAKE_PI_LOG;
+  const prevProposal = process.env.FAKE_PI_PROPOSAL;
+  process.env.MCNESS_PI_BIN = fakePi;
+  process.env.FAKE_PI_LOG = logPath;
+  process.env.FAKE_PI_PROPOSAL = JSON.stringify(proposal);
+  try {
+    const synth = createDefaultSwarmSynthesizer({
+      primary: "mock/model",
+      fallbacks: [],
+      timeout_seconds: 5,
+    });
+    const res = await synth.synthesize(mockQualifyingCluster, { root: "/tmp/root" });
+    assert.equal(res?.id, "cand-prod-swarm");
+    const calls = readFileSync(logPath, "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { role: string; args: string[] });
+    assert.deepEqual(calls.map((c) => c.role), ["researcher", "planner", "reviewer"]);
+    for (const call of calls) {
+      assert.ok(call.args.includes("--model"));
+      assert.ok(call.args.includes("mock/model"));
+      assert.ok(call.args.includes("--no-extensions"));
+    }
+  } finally {
+    if (prevBin !== undefined) process.env.MCNESS_PI_BIN = prevBin;
+    else delete process.env.MCNESS_PI_BIN;
+    if (prevLog !== undefined) process.env.FAKE_PI_LOG = prevLog;
+    else delete process.env.FAKE_PI_LOG;
+    if (prevProposal !== undefined) process.env.FAKE_PI_PROPOSAL = prevProposal;
+    else delete process.env.FAKE_PI_PROPOSAL;
+  }
 });
 
 test("SwarmProposalSynthesizer: falls back on unexpected runner exception", async () => {

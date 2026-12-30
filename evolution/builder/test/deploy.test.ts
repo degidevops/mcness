@@ -11,7 +11,9 @@ test("deployCandidate: Gate G4 simulation — deploys skills and extensions to g
   const mockPiAgentRoot = mkdtempSync(join(tmpdir(), "pi-agent-root-"));
   const mockHome = mkdtempSync(join(tmpdir(), "mcness-home-"));
   const prevHome = process.env.MCNESS_HOME;
+  const prevDstack = process.env.MCNESS_DSTACK_ROOT;
   process.env.MCNESS_HOME = mockHome;
+  process.env.MCNESS_DSTACK_ROOT = join(mockHome, "no-dstack");
 
   try {
     const candidate: CandidateProposal = {
@@ -56,14 +58,19 @@ test("deployCandidate: Gate G4 simulation — deploys skills and extensions to g
   } finally {
     if (prevHome !== undefined) process.env.MCNESS_HOME = prevHome;
     else delete process.env.MCNESS_HOME;
+    if (prevDstack !== undefined) process.env.MCNESS_DSTACK_ROOT = prevDstack;
+    else delete process.env.MCNESS_DSTACK_ROOT;
   }
 });
 
 test("deployCandidate: Gate G4 + dstack sync — mirrors evolved artifacts into dstack and triggers sync.sh", () => {
   const mockPiAgentRoot = mkdtempSync(join(tmpdir(), "pi-agent-root-sync-"));
   const mockDstackRoot = mkdtempSync(join(tmpdir(), "dstack-root-"));
+  const mockHome = mkdtempSync(join(tmpdir(), "mcness-home-sync-"));
   const prevDstack = process.env.MCNESS_DSTACK_ROOT;
+  const prevHome = process.env.MCNESS_HOME;
   process.env.MCNESS_DSTACK_ROOT = mockDstackRoot;
+  process.env.MCNESS_HOME = mockHome;
 
   try {
     // Setup mock dstack skeleton
@@ -96,7 +103,8 @@ test("deployCandidate: Gate G4 + dstack sync — mirrors evolved artifacts into 
         {
           path: "evolution/artifacts/agents/dstack-agent.md",
           action: "create",
-          content: "# Role: dstack agent",
+          content:
+            "---\nname: dstack-agent\ndescription: Dstack integration test agent\ntools: read, grep\ntier: worker\n---\n\nYou audit dstack integration artifacts.",
         },
       ],
       explanation: "Full dstack integration test",
@@ -113,6 +121,70 @@ test("deployCandidate: Gate G4 + dstack sync — mirrors evolved artifacts into 
   } finally {
     if (prevDstack !== undefined) process.env.MCNESS_DSTACK_ROOT = prevDstack;
     else delete process.env.MCNESS_DSTACK_ROOT;
+    if (prevHome !== undefined) process.env.MCNESS_HOME = prevHome;
+    else delete process.env.MCNESS_HOME;
+  }
+});
+
+test("deployCandidate: dstack sync mirrors deletes and passes PI_AGENT_DIR to sync.sh", () => {
+  const mockPiAgentRoot = mkdtempSync(join(tmpdir(), "pi-agent-root-del-"));
+  const mockDstackRoot = mkdtempSync(join(tmpdir(), "dstack-root-del-"));
+  const mockHome = mkdtempSync(join(tmpdir(), "mcness-home-del-"));
+  const prevDstack = process.env.MCNESS_DSTACK_ROOT;
+  const prevHome = process.env.MCNESS_HOME;
+  process.env.MCNESS_DSTACK_ROOT = mockDstackRoot;
+  process.env.MCNESS_HOME = mockHome;
+
+  try {
+    mkdirSync(join(mockDstackRoot, "skills"), { recursive: true });
+    mkdirSync(join(mockDstackRoot, "scripts"), { recursive: true });
+    const syncLog = join(mockDstackRoot, "sync-env.log");
+    writeFileSync(
+      join(mockDstackRoot, "scripts", "sync.sh"),
+      `#!/bin/sh\nprintf '%s' "$PI_AGENT_DIR" > "${syncLog}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+
+    const createCandidate: CandidateProposal = {
+      id: "cand-del-create",
+      target_layer: "L3",
+      trigger_signature: "sig-del",
+      title: "Create skill",
+      description: "Create then delete",
+      changes: [
+        {
+          path: "evolution/artifacts/skills/removable/SKILL.md",
+          action: "create",
+          content: "---\nname: removable\ndescription: Removable test skill\n---\n# Removable\n",
+        },
+      ],
+      explanation: "create",
+    };
+    assert.equal(deployCandidate(createCandidate, mockPiAgentRoot).deployed, true);
+    assert.ok(existsSync(join(mockDstackRoot, "skills", "removable", "SKILL.md")));
+    assert.equal(readFileSync(syncLog, "utf8"), mockPiAgentRoot);
+
+    const deleteCandidate: CandidateProposal = {
+      ...createCandidate,
+      id: "cand-del-delete",
+      title: "Delete skill",
+      changes: [
+        {
+          path: "evolution/artifacts/skills/removable/SKILL.md",
+          action: "delete",
+          content: "",
+        },
+      ],
+    };
+    const res = deployCandidate(deleteCandidate, mockPiAgentRoot);
+    assert.equal(res.deployed, true);
+    assert.equal(existsSync(join(mockPiAgentRoot, "skills", "removable", "SKILL.md")), false);
+    assert.equal(existsSync(join(mockDstackRoot, "skills", "removable", "SKILL.md")), false);
+  } finally {
+    if (prevDstack !== undefined) process.env.MCNESS_DSTACK_ROOT = prevDstack;
+    else delete process.env.MCNESS_DSTACK_ROOT;
+    if (prevHome !== undefined) process.env.MCNESS_HOME = prevHome;
+    else delete process.env.MCNESS_HOME;
   }
 });
 
@@ -176,4 +248,42 @@ test("pruneArtifacts: decommissions artifacts with high regressions or long inac
   assert.equal(faulty?.status, "decommissioned");
   const healthy = updated.find((r) => r.artifact_id === "healthy-skill");
   assert.equal(healthy?.status, "active");
+});
+
+test("deployCandidate: rolls back deployed files if notification broadcast fails", () => {
+  const mockPiAgentRoot = mkdtempSync(join(tmpdir(), "pi-agent-rollback-"));
+  const badHome = join(mkdtempSync(join(tmpdir(), "mcness-bad-home-")), "not-a-directory");
+  writeFileSync(badHome, "file");
+  const prevHome = process.env.MCNESS_HOME;
+  const prevDstack = process.env.MCNESS_DSTACK_ROOT;
+  process.env.MCNESS_HOME = badHome;
+  process.env.MCNESS_DSTACK_ROOT = join(mockPiAgentRoot, "no-dstack");
+
+  try {
+    const candidate: CandidateProposal = {
+      id: "cand-deploy-rollback",
+      target_layer: "L3",
+      trigger_signature: "sig-rollback",
+      title: "Rollback check",
+      description: "Notification failure must roll back",
+      changes: [
+        {
+          path: "evolution/artifacts/skills/rollback-skill/SKILL.md",
+          action: "create",
+          content: "---\nname: rollback-skill\ndescription: Rollback test\n---\n# Body\n",
+        },
+      ],
+      explanation: "rollback test",
+    };
+
+    const result = deployCandidate(candidate, mockPiAgentRoot);
+    assert.equal(result.deployed, false);
+    assert.ok(result.reasons.some((r) => r.includes("Notification failed")));
+    assert.equal(existsSync(join(mockPiAgentRoot, "skills", "rollback-skill", "SKILL.md")), false);
+  } finally {
+    if (prevHome !== undefined) process.env.MCNESS_HOME = prevHome;
+    else delete process.env.MCNESS_HOME;
+    if (prevDstack !== undefined) process.env.MCNESS_DSTACK_ROOT = prevDstack;
+    else delete process.env.MCNESS_DSTACK_ROOT;
+  }
 });

@@ -1,99 +1,82 @@
 /**
- * Watcher core logic (L3, out-of-band trigger) — PLAN EV-3/§3.1 + contract
- * "hybrid checkpoints trigger the builder". Pure functions + fs lock helpers;
- * no daemon side effects here (see watch.ts for the process).
+ * Watcher core logic (L3, out-of-band trigger).
+ * Pure trigger evaluation and pidfile lock helpers; no daemon side effects here.
  *
- * Trigger model: the in-band recorder appends checkpoints (idle/turns/fallback/
- * episode/session) to the ledger. The watcher tails the ledger, and when a
- * trigger-worthy checkpoint arrives (and the min-gap has elapsed) it runs one
- * evolution cycle via run-cycle.ts. Caps remain the hard stop (admit.ts).
+ * Trigger model: the out-of-band reflector scans Pi session transcripts and
+ * tracks pending assistant turns per session. A cycle is due when pending
+ * turns reach the turn threshold, an active session goes idle past the idle
+ * window, or the fallback interval elapses after activity — all gated by the
+ * anti-storm min-gap. Caps remain the hard stop (admit.ts).
  */
 
-import {
-  existsSync,
-  readFileSync,
-  unlinkSync,
-  openSync,
-  writeSync,
-  closeSync,
-} from "node:fs";
+import { existsSync, readFileSync, unlinkSync, openSync, writeSync, closeSync } from "node:fs";
+import { DEFAULTS } from "../ledger/core.ts";
 
-export interface WatchLedgerEntry {
-  ts: string;
-  type: string;
-  session_id: string;
-  entry_ref: string | null;
-  task_ref: string | null;
-  signature: string;
-  detail: Record<string, unknown>;
-}
-
-/** Checkpoint families that trigger an evolution cycle. */
-export const DEFAULT_TRIGGER_FAMILIES = ["idle", "turns", "fallback"] as const;
-
-/** Minimum time between two evolution cycles (anti-storm). */
 export const DEFAULT_MIN_GAP_MINUTES = 10;
 
-export interface ScanState {
-  /** Byte offset into the ledger already consumed by the watcher. */
-  offset: number;
-  /** ISO ts of the last cycle the watcher started (null = never). */
+export interface WatchState {
   lastCycleTs: string | null;
 }
 
-/**
- * Parse only the freshly appended part of the ledger.
- * The trailing line is treated as partial unless the file content ends
- * with a newline; corrupt lines are skipped, never fatal.
- */
-export function parseNewEntries(
-  content: string,
-  offset: number,
-): { entries: WatchLedgerEntry[]; newOffset: number } {
-  if (offset > content.length) offset = 0; // file shrank/truncated → rescan all
-  const fresh = content.slice(offset);
-  const parts = fresh.split("\n");
-  const completeLines = parts.slice(0, -1); // last element is partial or ""
-  let consumed = 0;
-  const entries: WatchLedgerEntry[] = [];
-  for (const line of completeLines) {
-    consumed += line.length + 1; // +1 for the newline
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      entries.push(JSON.parse(trimmed) as WatchLedgerEntry);
-    } catch {
-      /* skip corrupt line */
+export interface SessionTriggerState {
+  pendingTurns?: number;
+  lastActivityTs?: string;
+}
+
+export interface TriggerOptions {
+  minGapMs?: number;
+  idleMs?: number;
+  turnsThreshold?: number;
+  fallbackMs?: number;
+}
+
+export interface TriggerEvaluation {
+  due: boolean;
+  reasons: string[];
+}
+
+export function evaluateTriggers(
+  sessions: Record<string, SessionTriggerState>,
+  lastCycleTs: string | null,
+  nowMs: number,
+  options: TriggerOptions = {},
+): TriggerEvaluation {
+  const minGapMs = options.minGapMs ?? DEFAULT_MIN_GAP_MINUTES * 60 * 1000;
+  const idleMs = options.idleMs ?? DEFAULTS.idleMinutes * 60 * 1000;
+  const turnsThreshold = options.turnsThreshold ?? DEFAULTS.turnThreshold;
+  const fallbackMs = options.fallbackMs ?? DEFAULTS.fallbackHours * 60 * 60 * 1000;
+
+  if (lastCycleTs) {
+    const last = Date.parse(lastCycleTs);
+    if (Number.isFinite(last) && nowMs - last < minGapMs) {
+      return { due: false, reasons: [] };
     }
   }
-  return { entries, newOffset: offset + consumed };
-}
 
-/** True only for checkpoint entries whose family is trigger-worthy. */
-export function isTriggerCheckpoint(
-  entry: WatchLedgerEntry,
-  families: readonly string[] = DEFAULT_TRIGGER_FAMILIES,
-): boolean {
-  if (entry.type !== "checkpoint") return false;
-  const family = entry.detail?.family;
-  return typeof family === "string" && (families as readonly string[]).includes(family);
-}
-
-/** A cycle is due iff at least one trigger entry is new AND the gap elapsed. */
-export function dueForCycle(
-  state: ScanState,
-  newEntries: WatchLedgerEntry[],
-  nowMs: number,
-  minGapMs: number = DEFAULT_MIN_GAP_MINUTES * 60 * 1000,
-): boolean {
-  if (state.lastCycleTs) {
-    const last = Date.parse(state.lastCycleTs);
-    if (Number.isFinite(last) && nowMs - last < minGapMs) return false;
+  const reasons: string[] = [];
+  let totalPending = 0;
+  for (const [sessionId, session] of Object.entries(sessions)) {
+    const pending = Math.max(0, Math.trunc(session.pendingTurns ?? 0));
+    if (pending <= 0) continue;
+    totalPending += pending;
+    const activityMs = Date.parse(session.lastActivityTs ?? "");
+    if (Number.isFinite(activityMs) && nowMs - activityMs >= idleMs) {
+      reasons.push(`idle:${sessionId}:${pending}`);
+    }
   }
-  return newEntries.some((e) => isTriggerCheckpoint(e));
+
+  if (totalPending >= turnsThreshold) {
+    reasons.push(`turns:${totalPending}`);
+  }
+
+  const lastCycleMs = lastCycleTs ? Date.parse(lastCycleTs) : NaN;
+  if (totalPending > 0 && Number.isFinite(lastCycleMs) && nowMs - lastCycleMs >= fallbackMs) {
+    reasons.push(`fallback:${Math.round((nowMs - lastCycleMs) / 60000)}m`);
+  }
+
+  return { due: reasons.length > 0, reasons };
 }
 
-/** Acquire an exclusive pidfile lock; steals it only if the holder is dead. */
 export function acquireLock(
   lockPath: string,
   pid: number = process.pid,
@@ -104,8 +87,8 @@ export function acquireLock(
       const oldPid = parseInt(readFileSync(lockPath).toString().trim(), 10);
       if (Number.isFinite(oldPid)) {
         try {
-          killImpl(oldPid, 0); // signal 0 = liveness probe
-          return false; // holder alive → not acquired
+          killImpl(oldPid, 0);
+          return false;
         } catch {
           /* holder dead → steal */
         }
@@ -129,11 +112,7 @@ export function acquireLock(
   }
 }
 
-/** Release a pidfile lock only if we own it. */
-export function releaseLock(
-  lockPath: string,
-  pid: number = process.pid,
-): boolean {
+export function releaseLock(lockPath: string, pid: number = process.pid): boolean {
   try {
     if (!existsSync(lockPath)) return false;
     const owner = parseInt(readFileSync(lockPath).toString().trim(), 10);

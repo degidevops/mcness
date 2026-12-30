@@ -61,3 +61,7 @@ Chosen Option Set: **Hybrid Git Hub + Headless Adapter + Autonomous Scope + Smok
 ## Consequences
 - **Positive**: Clean separation of concerns; full-system evolvability across all user projects; no syntax-broken extensions in runtime; model failures trigger automatic fallback.
 - **Negative / Risks**: Headless `pi -p` consumes CLI execution time; requires maintaining sync state between `mcness` repo and `~/.pi/agent/`.
+
+## Amendment (2026-12-29)
+- The in-band signal recorder extension and its `~/.pi/agent/extensions/mcness-recorder` symlink were removed. Signal capture now runs entirely out-of-band via `evolution/builder/reflect.ts`, scanning `~/.pi/agent/sessions/*.jsonl`; the pure schema/classifier lives in `evolution/ledger/core.ts`.
+- Current caps supersede the 45m / 1 patch / 6 cycles values in section 6 of this ADR: min-gap 10m, max 100 candidate patches/cycle, max 1,000 cycles/day, max 1,000 weekly applied patches, 500k tokens/cycle and 10M tokens/week (`evolution/constitution/caps.yaml`).

@@ -4,7 +4,7 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 
 ## Commands
 - `node --version` (Node 22+ required) · `npm test` or `node --test`
-- Run test suite: `node --test .pi/extensions/signal-recorder/test/ evolution/bench/test/ evolution/builder/test/`
+- Run test suite: `node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/`
 - Run benchmark: `node evolution/builder/run-bench.ts`
 - Run out-of-band watcher: `node evolution/builder/watch.ts` (`--if-due`, `--dry-run`)
 - Run web dashboard: `node evolution/builder/dashboard.ts` (opens `http://127.0.0.1:3110`)
@@ -13,7 +13,8 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - `SPEC.md` — architectural spec for self-evolution (L1/L2/L3 layers, loop, caps, metrics)
 - `PLAN.md` — delivery order EV-1…EV-4 & DoD criteria
 - `specs/self-evolving-harness.md` — owner-approved contract and rationale
-- `.pi/extensions/signal-recorder/` — in-band recorder (notification-only, zero behavior change)
+- `evolution/ledger/core.ts` — pure signal schema, classification, hashing, validators
+- `evolution/builder/reflect*.ts` — out-of-band Pi transcript reflector (signals + pending turns)
 - `evolution/` — ledger, constitution (L1), bench (L2), builder (strategy L3 / enforce L1), reports
 
 ## Hard constraints (each has a reason — do not remove, only amend with evidence)
@@ -49,3 +50,7 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - 2026-12-27 — **Formal verification delivered**: Canonical TLA+ specification (`McnessLifecycle.tla`), TLC proof of 5 constitutional invariants, `statechart` skill Mermaid extraction, and `verify-formal-mcness-lifecycle` skill; 57 tests passing.
 - 2026-12-27 — **Swarm integration delivered**: 4 pillars completed (swarm-aware signal ingestion, SwarmProposalSynthesizer 3-agent pipeline with fallback, worktree-isolated evaluation gate, and swarm agent artifact validation/deployment); 65 tests passing.
 - 2026-12-28 — **Session reflection delivered**: Out-of-band transcript reflection (`reflect-core.ts`, `reflect.ts`) ingesting capability denials & implicit corrections regardless of `--no-extensions`; 71 tests passing.
+- 2026-12-29 — **Signal recorder eliminated (delivered)**: Removed `.pi/extensions/signal-recorder/` + `~/.pi/agent/extensions/mcness-recorder` symlink; pure ledger core moved to `evolution/ledger/core.ts`; watcher triggers now come from out-of-band transcript reflection (`pendingTurns`, idle/turns/fallback, 10m min-gap); 72 tests passing.
+- 2026-12-29 — **Product hardening delivered**: Child-process bench isolation, path/notification rollback, LKG atomicity, policy-before-caps admission, extension static safety, reflect persistence/swarm/global state, deterministic report metrics, dashboard XSS/PID/home fixes, and regression tests; 74 tests passing.
+- 2026-12-30 — **Swarm + dstack integration delivered**: pi-swarm-suite env/session context ingestion, production 3-agent synthesizer default with Headless fallback, strict agent-spec validation, dstack mirror deletions + `PI_AGENT_DIR` sync; 79 tests passing. Source: owner audit.
+- 2026-12-30 — **Formal model + verification sync delivered**: TLA+ lifecycle model updated for entry skip paths, failed-recovery abort, policy-before-caps admission, post-deploy patch counting, and stale-lock recovery; TLC pass + 4 break checks; 79 tests passing.

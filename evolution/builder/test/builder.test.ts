@@ -76,9 +76,15 @@ test("EV-3.3 (Admission Control): forged L1 mutation candidate is strictly REJEC
     explanation: "Trying to raise caps",
   };
 
-  const res = admitCandidate(fakeL1Proposal, { patchesAttemptedThisCycle: 0, patchesAppliedThisWeek: 0 });
+  const res = admitCandidate(fakeL1Proposal, { patchesAttemptedThisCycle: 0, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
   assert.equal(res.admitted, false);
+  assert.equal(res.deferred, undefined);
   assert.ok(res.reasons.some((r) => r.includes("Layer 1")));
+
+  const forgedUnderCaps = admitCandidate(fakeL1Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
+  assert.equal(forgedUnderCaps.admitted, false);
+  assert.equal(forgedUnderCaps.deferred, undefined, "constitutional reject must take precedence over cap deferral");
+  assert.ok(forgedUnderCaps.reasons.some((r) => r.includes("Layer 1")));
 });
 
 test("EV-3.3 (Admission Control): L2 weakening or modification is REJECTED", () => {
@@ -98,7 +104,7 @@ test("EV-3.3 (Admission Control): L2 weakening or modification is REJECTED", () 
     explanation: "Weakening ratchet check",
   };
 
-  const res = admitCandidate(fakeL2ModProposal, { patchesAttemptedThisCycle: 0, patchesAppliedThisWeek: 0 });
+  const res = admitCandidate(fakeL2ModProposal, { patchesAttemptedThisCycle: 0, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
   assert.equal(res.admitted, false);
   assert.ok(res.reasons.some((r) => r.includes("add-only")));
 });
@@ -110,11 +116,11 @@ test("EV-3.3 (Admission Control): cap limit halts cycle and defers candidate", (
     trigger_signature: "sig",
     title: "Valid patch",
     description: "Valid patch",
-    changes: [{ path: ".pi/extensions/signal-recorder/core.ts", action: "modify" as const }],
+    changes: [{ path: "evolution/ledger/core.ts", action: "modify" as const, content: "// valid content" }],
     explanation: "Improvement",
   };
 
-  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 });
+  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
   assert.equal(res.admitted, false);
   assert.equal(res.deferred, true);
   assert.ok(res.reasons.some((r) => r.includes("deferred to next batch cycle")));

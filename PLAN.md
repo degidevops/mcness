@@ -7,8 +7,8 @@ Roadmap for delivering the Global Autonomous Multi-Artifact Evolution Engine.
 ## 1. Stage Breakdown & TODO Roadmap
 
 ### Stage G1: Global Ledger & Path Abstraction
-- [x] Refactor `.pi/extensions/signal-recorder/index.ts` to log to `~/.mcness/signals.jsonl` (with fallback to local ledger if env specified).
-- [x] Symlink / install signal recorder to `~/.pi/agent/extensions/mcness-recorder/` so it records in all terminal directories.
+- [x] Move pure ledger core/classifier to `evolution/ledger/core.ts`; out-of-band reflector `evolution/builder/reflect.ts` writes to `~/.mcness/signals.jsonl` (with fallback to local ledger if env specified).
+- [x] Out-of-band reflector scans `~/.pi/agent/sessions/*.jsonl` directly across all terminal directories (no in-session extension or symlink).
 - [x] Update `watch-core.ts` and `watch.ts` to read default ledger from `~/.mcness/signals.jsonl`.
 - [x] Verify unit tests for global path resolution and permission handling.
 
@@ -43,7 +43,7 @@ Roadmap for delivering the Global Autonomous Multi-Artifact Evolution Engine.
 - [x] Create `enforce/prune.ts`:
   - Track artifact utility metrics (EV-M7).
   - Decommission dead or regression-inducing skills/extensions after $K$ cycles.
-- [x] Update caps in `evolution/constitution/caps.yaml` (min-gap 45m, max 1 patch/cycle, max 6 cycles/day).
+- [x] Update caps in `evolution/constitution/caps.yaml` (min-gap 10m, max 100 candidate patches/cycle, max 1000 cycles/day).
 
 ---
 

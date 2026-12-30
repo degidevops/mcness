@@ -64,7 +64,15 @@ export function extractProposalJson(raw: string): CandidateProposal | null {
       parsed.target_layer === "L3" &&
       typeof parsed.trigger_signature === "string" &&
       typeof parsed.title === "string" &&
-      Array.isArray(parsed.changes)
+      Array.isArray(parsed.changes) &&
+      parsed.changes.every(
+        (change) =>
+          typeof change === "object" &&
+          change !== null &&
+          typeof change.path === "string" &&
+          typeof change.action === "string" &&
+          (change.content === undefined || typeof change.content === "string")
+      )
     ) {
       return parsed;
     }
@@ -95,33 +103,43 @@ export class HeadlessPiSynthesizer implements ProposalSynthesizer {
   public readonly name = "headless-pi-synthesizer";
   private readonly config: ModelsConfig;
   private readonly execRunner: ExecRunner;
+  private lastTokensUsed = 0;
 
   constructor(config?: ModelsConfig, execRunner: ExecRunner = defaultPiExecRunner) {
     this.config = config ?? loadModelsConfig();
     this.execRunner = execRunner;
   }
 
+  getLastTokenUsage(): number {
+    return this.lastTokensUsed;
+  }
+
   async synthesize(cluster: SignalCluster, context?: Record<string, unknown>): Promise<CandidateProposal | null> {
+    this.lastTokensUsed = 0;
     if (!cluster.qualifies_for_patch) {
       return null;
     }
 
     const prompt = buildSynthesisPrompt(cluster, context);
     const candidateModels = [this.config.primary, ...(this.config.fallbacks ?? [])];
-    const timeoutMs = (this.config.timeout_seconds ?? 90) * 1000;
+    const configuredTimeoutMs = Math.max(1, (this.config.timeout_seconds ?? 90) * 1000);
+    const timeoutMs = Math.min(configuredTimeoutMs, 180_000);
+    const maxAttemptsPerModel = Math.min(1 + Math.max(0, Math.floor(this.config.max_retries ?? 0)), 2);
 
     for (const model of candidateModels) {
-      try {
-        const rawOutput = this.execRunner(model, prompt, timeoutMs);
+      for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
+        let rawOutput: string;
+        try {
+          rawOutput = this.execRunner(model, prompt, timeoutMs);
+        } catch {
+          continue;
+        }
+        this.lastTokensUsed += Math.ceil((prompt.length + rawOutput.length) / 4);
         const candidate = extractProposalJson(rawOutput);
         if (candidate) {
-          // Normalize trigger signature to ensure exact match
           candidate.trigger_signature = cluster.signature;
           return candidate;
         }
-      } catch (err) {
-        // Fallback to next candidate model on execution error / timeout
-        continue;
       }
     }
 
