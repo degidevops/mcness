@@ -1,14 +1,13 @@
 #!/usr/bin/env node
-/**
- * Verification script applying "principle-prove-it-works":
- * Directly drives all 5 features in verify-mcness and checks real values.
- */
 import { execSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:net";
 
 const root = process.cwd();
 let failed = 0;
+let tempDirs = [];
 
 function pass(msg) {
   console.log(`\x1b[32m✔ [PASS]\x1b[0m ${msg}`);
@@ -20,151 +19,279 @@ function fail(msg, err) {
   failed++;
 }
 
-console.log("=== PROVING MCNESS HARNESS FEATURES DIRECTLY ===\n");
+function check(condition, msg, err) {
+  if (condition) pass(msg);
+  else fail(msg, err);
+}
 
-// 1. Doctor verification
-try {
-  const docOut = execSync(`node "${join(root, ".pi/skills/verify-mcness/scripts/doctor.mjs")}"`, {
+function tmp(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function cleanupTemps() {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  }
+  tempDirs = [];
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function runTestFiles(files) {
+  return execSync(`node --test ${files.map((f) => JSON.stringify(join(root, f))).join(" ")}`, {
+    cwd: root,
     encoding: "utf-8",
   });
-  if (docOut.includes("100% HEALTHY and SAFE")) {
-    pass("Doctor check confirmed healthy runtime & locked constitutional caps");
-  } else {
-    fail("Doctor output did not contain expected health confirmation");
-  }
+}
+
+console.log("=== PROVING MCNESS HARNESS FEATURES DIRECTLY ===\n");
+
+try {
+  const docOut = execSync(`node "${join(root, ".pi/skills/verify-mcness/scripts/doctor.mjs")}"`, {
+    cwd: root,
+    encoding: "utf-8",
+  });
+  check(
+    docOut.includes("100% HEALTHY and SAFE"),
+    "Doctor check confirmed healthy runtime & locked constitutional caps",
+    "Doctor output did not contain expected health confirmation",
+  );
 } catch (e) {
   fail("Doctor script execution threw", e.message);
 }
 
-// 2. Feature 1: In-Band Signal Recorder & Ledger
 try {
-  const recOut = execSync(`node --test "${join(root, ".pi/extensions/signal-recorder/test/recorder.test.ts")}"`, {
-    encoding: "utf-8",
-  });
-  if (recOut.includes("pass 12") && recOut.includes("fail 0")) {
-    pass("Feature 1: Signal recorder verified (12/12 tests pass, zero-behavior invariant and swarm telemetry hold)");
-  } else {
-    fail("Feature 1: Signal recorder tests did not match expected pass count");
-  }
+  const recOut = runTestFiles([
+    "evolution/ledger/test/core.test.ts",
+    "evolution/builder/test/reflect.test.ts",
+  ]);
+  check(
+    recOut.includes("pass 19") && recOut.includes("fail 0"),
+    "Feature 1A: Out-of-band reflector & ledger tests verified (19/19 pass)",
+    "Feature 1A: Reflector & ledger tests did not match expected pass count",
+  );
+
+  const t = tmp("prove-reflect-");
+  mkdirSync(join(t, "sessions"), { recursive: true });
+  writeFileSync(
+    join(t, "sessions", "a.jsonl"),
+    [
+      JSON.stringify({ type: "session", id: "s-live", timestamp: "2026-12-29T10:00:00.000Z" }),
+      JSON.stringify({
+        type: "message",
+        id: "m1",
+        timestamp: "2026-12-29T10:00:01.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "saya tidak memiliki akses terminal" }],
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+  const env = {
+    ...process.env,
+    MCNESS_SESSIONS_DIR: join(t, "sessions"),
+    MCNESS_LEDGER_PATH: join(t, "signals.jsonl"),
+  };
+  const runReflect = () =>
+    execSync(`node "${join(root, "evolution/builder/reflect.ts")}"`, {
+      cwd: t,
+      env,
+      encoding: "utf-8",
+    });
+  const out1 = runReflect();
+  const out2 = runReflect();
+  const ledgerLines = readFileSync(join(t, "signals.jsonl"), "utf-8").trim().split("\n").filter(Boolean);
+  const signal = ledgerLines.length > 0 ? JSON.parse(ledgerLines[0]) : null;
+  check(
+    out1.includes("emitted 1 signals") &&
+      out2.includes("emitted 0 signals") &&
+      ledgerLines.length === 1 &&
+      signal?.type === "failed_check" &&
+      signal?.detail?.anomaly === "capability_denial",
+    "Feature 1B: Isolated CLI reflection emitted one capability-denial signal and was idempotent on rescan",
+    `Unexpected reflector drive: ${out1.trim()} / ${out2.trim()} / lines=${ledgerLines.length}`,
+  );
 } catch (e) {
-  fail("Feature 1: Signal recorder execution failed", e.message);
+  fail("Feature 1: Reflector & ledger execution failed", e.message);
 }
 
-// 3. Feature 2: Benchmark Runner & Add-Only Invariant
 try {
   const benchRaw = execSync(`node "${join(root, "evolution/builder/run-bench.ts")}"`, {
+    cwd: root,
     encoding: "utf-8",
   });
   const bench = JSON.parse(benchRaw);
-  if (bench.pass_rate === 1 && bench.total_tasks === 5) {
-    pass(`Feature 2A: Benchmark runner returned pass_rate=1.0 across all ${bench.total_tasks} tasks`);
-  } else {
-    fail(`Feature 2A: Benchmark pass_rate is ${bench.pass_rate}`);
-  }
-
-  const addOnlyOut = execSync(`node --test "${join(root, "evolution/bench/test/add-only.test.ts")}"`, {
-    encoding: "utf-8",
-  });
-  if (addOnlyOut.includes("fail 0")) {
-    pass("Feature 2B: L2 add-only gate verified (forbids task or anchor deletion)");
-  } else {
-    fail("Feature 2B: Add-only tests failed");
-  }
+  check(
+    bench.pass_rate === 1 && bench.overall_score === 1 && bench.total_tasks === 5,
+    `Feature 2A: Benchmark runner returned pass_rate=1.0 across all ${bench.total_tasks} tasks`,
+    `Feature 2A: Benchmark result invalid: ${JSON.stringify(bench)}`,
+  );
+  const addOnlyOut = runTestFiles(["evolution/bench/test/add-only.test.ts"]);
+  check(
+    addOnlyOut.includes("fail 0"),
+    "Feature 2B: L2 add-only tests pass (no deleted bench files, mandatory anchors present)",
+    "Feature 2B: Add-only tests failed",
+  );
 } catch (e) {
   fail("Feature 2: Benchmark runner / add-only check failed", e.message);
 }
 
-// 4. Feature 3: Watcher Daemon
 try {
-  const watchOut = execSync(`node "${join(root, "evolution/builder/watch.ts")}" --if-due --dry-run`, {
-    encoding: "utf-8",
-  });
-  pass(`Feature 3A: Watcher invocation cleanly handled (${watchOut.trim()})`);
-
-  const watchTestOut = execSync(`node --test "${join(root, "evolution/builder/test/watch.test.ts")}"`, {
-    encoding: "utf-8",
-  });
-  if (watchTestOut.includes("fail 0")) {
-    pass("Feature 3B: Watcher unit tests verified (PID locks, tailing, cooldown)");
-  } else {
-    fail("Feature 3B: Watcher tests failed");
-  }
+  const t = tmp("prove-watch-");
+  mkdirSync(join(t, "evolution", "builder"), { recursive: true });
+  mkdirSync(join(t, "sessions"), { recursive: true });
+  execSync(
+    `node "${join(root, "evolution/builder/watch.ts")}" --if-due --dry-run --min-gap 15`,
+    {
+      cwd: t,
+      env: {
+        ...process.env,
+        MCNESS_HOME: t,
+        MCNESS_LEDGER_PATH: join(t, "signals.jsonl"),
+        MCNESS_SESSIONS_DIR: join(t, "sessions"),
+      },
+      encoding: "utf-8",
+    },
+  );
+  const lockAbsent = !existsSync(join(t, "evolution", "builder", "watch.lock"));
+  const watchTestOut = runTestFiles(["evolution/builder/test/watch.test.ts"]);
+  check(
+    lockAbsent && watchTestOut.includes("pass 8") && watchTestOut.includes("fail 0"),
+    "Feature 3: Watcher single-shot exited cleanly with lock released in isolated cwd; 8/8 unit tests pass",
+    `Feature 3: Watcher check failed (lockAbsent=${lockAbsent})`,
+  );
 } catch (e) {
   fail("Feature 3: Watcher daemon check failed", e.message);
 }
 
-// 5. Feature 4: Live Web Dashboard (Spawn real HTTP server, fetch via curl, assert HTML)
-async function verifyDashboard() {
-  return new Promise((resolve) => {
-    const dashProc = spawn("node", [join(root, "evolution/builder/dashboard.ts")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    setTimeout(async () => {
-      try {
-        const res = await fetch("http://127.0.0.1:3110");
-        const html = await res.text();
-        dashProc.kill("SIGTERM");
-
-        if (res.status === 200 && html.includes("mcness — Self-Evolving Harness Dashboard") && html.includes("Live Statechart Lifecycle")) {
-          pass("Feature 4: Live Web Dashboard served valid HTTP 200 HTML with Statechart & Backlog panels");
-        } else {
-          fail(`Feature 4: Dashboard HTTP response invalid (status: ${res.status})`);
-        }
-      } catch (err) {
-        dashProc.kill("SIGTERM");
-        fail("Feature 4: Failed to connect to Dashboard HTTP server", err.message);
-      }
-      resolve();
-    }, 1500);
+try {
+  const t = tmp("prove-dashboard-");
+  const port = await freePort();
+  const dashProc = spawn("node", [join(root, "evolution/builder/dashboard.ts")], {
+    cwd: root,
+    env: { ...process.env, HOME: t, MCNESS_PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
   });
-}
-
-// 6. Feature 5: HFSM Statechart Engine & Formal TLC Invariants
-function verifyStatechartAndFormal() {
+  let stderr = "";
+  dashProc.stderr.on("data", (d) => {
+    stderr += d.toString();
+  });
   try {
-    const stOut = execSync(`node --test "${join(root, "evolution/builder/test/statechart.test.ts")}"`, {
-      encoding: "utf-8",
-    });
-    if (stOut.includes("fail 0")) {
-      pass("Feature 5A: HFSM Statechart engine verified (transitions, dead PID crash recovery)");
-    } else {
-      fail("Feature 5A: Statechart tests failed");
+    let html = "";
+    let api = null;
+    for (let i = 0; i < 50; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/`);
+        if (res.ok) {
+          html = await res.text();
+          const apiRes = await fetch(`http://127.0.0.1:${port}/api/data`);
+          if (apiRes.ok) api = await apiRes.json();
+          break;
+        }
+      } catch {
+        /* retry until server is ready */
+      }
+      await new Promise((r) => setTimeout(r, 100));
     }
-
-    const tlcOut = execSync(`node --test "${join(root, "evolution/bench/test/formal.test.ts")}"`, {
-      encoding: "utf-8",
-    });
-    if (tlcOut.includes("fail 0")) {
-      pass("Feature 5B: TLA+ formal verification passed (TLC verified 5 constitutional invariants)");
-    } else {
-      fail("Feature 5B: TLC formal verification failed");
+    const ok =
+      html.includes("mcness Self-Evolution Dashboard") &&
+      html.includes("Live Statechart Lifecycle") &&
+      html.includes("Antrean Masalah (Backlog)") &&
+      api &&
+      typeof api.status === "object" &&
+      Array.isArray(api.backlog) &&
+      api.completed &&
+      typeof api.caps === "object";
+    check(ok, "Feature 4: Live dashboard served HTTP 200 HTML with statechart panel and valid /api/data JSON", stderr);
+  } finally {
+    if (dashProc.exitCode === null) {
+      dashProc.kill("SIGTERM");
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          dashProc.kill("SIGKILL");
+          resolve();
+        }, 2000);
+        dashProc.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
     }
-  } catch (e) {
-    fail("Feature 5: Statechart or formal verification failed", e.message);
   }
+} catch (e) {
+  fail("Feature 4: Dashboard live check failed", e.message);
 }
 
-// 7. Feature 6: Multi-Agent Swarm Synthesizer & Worktree Gate Isolation
-function verifySwarmIntegration() {
-  try {
-    const swOut = execSync(
-      `node --test "${join(root, "evolution/builder/test/propose-swarm.test.ts")}" "${join(root, "evolution/builder/test/worktree-gate.test.ts")}" "${join(root, "evolution/builder/test/validator.test.ts")}"`,
-      { encoding: "utf-8" }
-    );
-    if (swOut.includes("fail 0")) {
-      pass("Feature 6: Multi-Agent Swarm pipeline, worktree isolation gate, and swarm agent validator verified");
-    } else {
-      fail("Feature 6: Swarm integration tests failed");
-    }
-  } catch (e) {
-    fail("Feature 6: Swarm integration check failed", e.message);
-  }
+try {
+  const stOut = runTestFiles(["evolution/builder/test/statechart.test.ts"]);
+  check(
+    stOut.includes("fail 0") && stOut.includes("pass 3"),
+    "Feature 5A: HFSM statechart engine verified (3/3 tests: transitions, dead PID crash recovery)",
+    "Feature 5A: Statechart tests failed",
+  );
+  const tlcOut = runTestFiles(["evolution/bench/test/formal.test.ts"]);
+  const skipMatch = tlcOut.match(/skip(?:ped)?\s+(\d+)/i);
+  const skipped = skipMatch ? Number(skipMatch[1]) : 0;
+  check(
+    tlcOut.includes("pass 1") && tlcOut.includes("fail 0") && skipped === 0,
+    "Feature 5B: TLA+ formal verification passed (TLC checked 4 named invariants and deadlock freedom)",
+    `Feature 5B: Formal verification failed or skipped (skipped=${skipped})`,
+  );
+} catch (e) {
+  fail("Feature 5: Statechart or formal verification failed", e.message);
 }
 
-await verifyDashboard();
-verifyStatechartAndFormal();
-verifySwarmIntegration();
+try {
+  const home = tmp("prove-swarm-home-");
+  const piRoot = tmp("prove-swarm-pi-");
+  const beforeWorktrees = execSync("git worktree list", { cwd: root, encoding: "utf-8" }).trim().split("\n").length;
+  const beforeBranches = execSync("git branch", { cwd: root, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
+  const swOut = execSync(
+    `node --test ${[
+      "evolution/builder/test/propose-swarm.test.ts",
+      "evolution/builder/test/worktree-gate.test.ts",
+      "evolution/builder/test/validator.test.ts",
+      "evolution/builder/test/deploy.test.ts",
+    ]
+      .map((f) => JSON.stringify(join(root, f)))
+      .join(" ")}`,
+    {
+      cwd: root,
+      env: { ...process.env, MCNESS_HOME: home, MCNESS_PI_AGENT_ROOT: piRoot },
+      encoding: "utf-8",
+    },
+  );
+  const afterWorktrees = execSync("git worktree list", { cwd: root, encoding: "utf-8" }).trim().split("\n").length;
+  const afterBranches = execSync("git branch", { cwd: root, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
+  check(
+    swOut.includes("fail 0") &&
+      afterWorktrees === beforeWorktrees &&
+      afterBranches === beforeBranches,
+    "Feature 6: Swarm adapter, worktree gate, agent validation, and dstack deploy/mirror/sync tests pass with zero worktree/branch residue",
+    `Feature 6: Swarm integration check failed (wt ${beforeWorktrees}->${afterWorktrees}, br ${beforeBranches}->${afterBranches})`,
+  );
+} catch (e) {
+  fail("Feature 6: Swarm integration check failed", e.message);
+}
+
+cleanupTemps();
 
 console.log("\n================================================");
 if (failed === 0) {

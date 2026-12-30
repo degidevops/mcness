@@ -1,6 +1,6 @@
 ---
 name: verify-mcness
-description: "Empirically drive and verify the mcness self-evolving harness features: signal recorder, benchmark runner, watcher daemon, web dashboard, statechart lifecycle engine, and multi-agent swarm integration."
+description: "Empirically drive and verify the mcness self-evolving harness features: out-of-band session reflector & ledger, benchmark runner, watcher daemon, web dashboard, statechart lifecycle engine, and multi-agent swarm integration."
 disable-model-invocation: true
 ---
 
@@ -38,9 +38,9 @@ Ready signal:
 
 ## 3. Drive
 
-### Feature 1: Signal Recorder & Ledger
+### Feature 1: Out-of-Band Session Reflector & Ledger
 ```bash
-node --test .pi/extensions/signal-recorder/test/recorder.test.ts
+node --test evolution/ledger/test/core.test.ts evolution/builder/test/reflect.test.ts
 ```
 
 ### Feature 2: Benchmark Runner & L2 Add-Only Gate
@@ -51,7 +51,13 @@ node --test evolution/bench/test/add-only.test.ts
 
 ### Feature 3: Watcher Daemon & Anti-Storm Lock
 ```bash
-node evolution/builder/watch.ts --if-due --dry-run
+set -e
+REPO="$(pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/evolution/builder" "$TMP/sessions"
+(cd "$TMP" && MCNESS_HOME="$TMP" MCNESS_LEDGER_PATH="$TMP/signals.jsonl" MCNESS_SESSIONS_DIR="$TMP/sessions" node "$REPO/evolution/builder/watch.ts" --if-due --dry-run --min-gap 15)
+test ! -e "$TMP/evolution/builder/watch.lock"
 node --test evolution/builder/test/watch.test.ts
 ```
 
@@ -69,13 +75,13 @@ node --test evolution/bench/test/formal.test.ts
 
 ### Feature 6: Multi-Agent Swarm Synthesizer & Worktree Isolation Gate
 ```bash
-node --test evolution/builder/test/propose-swarm.test.ts evolution/builder/test/worktree-gate.test.ts evolution/builder/test/validator.test.ts
+node --test evolution/builder/test/propose-swarm.test.ts evolution/builder/test/worktree-gate.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/deploy.test.ts
 ```
 
 ## 4. Evidence
 Test runs log clean results with 0 failures:
 - Baseline benchmark JSON reports: `pass_rate: 1`, `overall_score: 1`.
-- TLC model checker confirms: `Model checking completed. No error has been found.`
+- TLC model checker confirms: `Model checking completed. No error has been found.` for the 4 named invariants and deadlock freedom (if `tla2tools.jar` is absent, the formal test skips and must be reported as skipped).
 - HTTP dashboard responds with `200 OK` and contains active statechart and backlog status.
 
 ## 5. Cleanup
