@@ -5,8 +5,11 @@ import {
   extractProposalJson,
   loadModelsConfig,
   HeadlessPiSynthesizer,
+  buildHeadlessPiArgs,
   type ModelsConfig,
 } from "../strategy/propose-llm.ts";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const sampleCluster: SignalCluster = {
   signature: "sig-err-1234",
@@ -75,17 +78,40 @@ test("loadModelsConfig: loads valid primary and fallback models from constitutio
   assert.ok(cfg.timeout_seconds);
 });
 
+test("buildHeadlessPiArgs: loads configured extensions explicitly while disabling discovery", () => {
+  const args = buildHeadlessPiArgs("mcrouter/auto", "prompt-body", [
+    "~/.pi/agent/extensions/mcrouter/index.ts",
+  ]);
+  assert.equal(args[args.length - 1], "prompt-body");
+  assert.ok(args.includes("--no-extensions"));
+  assert.ok(args.includes("--no-session"));
+  const extensionIndex = args.indexOf("--extension");
+  assert.ok(extensionIndex >= 0);
+  assert.equal(
+    args[extensionIndex + 1],
+    join(homedir(), ".pi/agent/extensions/mcrouter/index.ts"),
+  );
+});
+
 test("HeadlessPiSynthesizer: Gate G2 simulation — automatically routes to fallback when primary model fails", async () => {
   const modelsConfig: ModelsConfig = {
     primary: "model-primary-failing",
     fallbacks: ["model-fallback-working"],
     timeout_seconds: 5,
+    extensions: ["~/.pi/agent/extensions/mcrouter/index.ts"],
   };
 
   const executedModels: string[] = [];
+  const seenExtensions: (string[] | undefined)[] = [];
 
-  const mockRunner = (model: string, prompt: string, timeoutMs: number): string => {
+  const mockRunner = (
+    model: string,
+    prompt: string,
+    timeoutMs: number,
+    extensions?: string[],
+  ): string => {
     executedModels.push(model);
+    seenExtensions.push(extensions);
     if (model === "model-primary-failing") {
       throw new Error("Simulated 429 RateLimit or Timeout on primary model");
     }
@@ -118,6 +144,10 @@ test("HeadlessPiSynthesizer: Gate G2 simulation — automatically routes to fall
   assert.equal(proposal.title, "Fallback generated fix");
   // Proves primary was tried first, failed, and fallback was called
   assert.deepEqual(executedModels, ["model-primary-failing", "model-fallback-working"]);
+  assert.deepEqual(seenExtensions, [
+    ["~/.pi/agent/extensions/mcrouter/index.ts"],
+    ["~/.pi/agent/extensions/mcrouter/index.ts"],
+  ]);
 });
 
 test("HeadlessPiSynthesizer: returns null if cluster does not qualify for patch", async () => {

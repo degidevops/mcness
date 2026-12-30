@@ -1,7 +1,6 @@
 # AGENTS.md — project rules for agents working in mcness
 
 You are an agent editing the **mcness** project (self-evolving harness for pi coding agents). Goal of the project: a harness that evolves its own environment, prompts, and extensions (never model weights) under a locked constitution, while staying completely comprehensible to the model.
-
 ## Commands
 - `node --version` (Node 22+ required) · `npm test` or `node --test`
 - Run test suite: `node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/`
@@ -30,7 +29,6 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - Contract and 9-round decision log: `specs/self-evolving-harness.md`
 - Acceptance criteria AC-1…AC-6: `specs/self-evolving-harness.md` §Acceptance Criteria
 - Ledger schema: `evolution/ledger/SCHEMA.md`
-
 ## Decision log (append, never rewrite)
 - 2026-12-24 — L6 spec drafted as three layers (L1 locked / L2 add-only / L3 free via gate); out-of-band builder; hard caps; staged DoD A→C→B. Source: `specs/self-evolving-harness.md`.
 - 2026-12-24 — Owner **approved** the L6 contract incl. the four inferred defaults. Next: EV-1.
@@ -56,4 +54,6 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - 2026-12-30 — **Formal model + verification sync delivered**: TLA+ lifecycle model updated for entry skip paths, failed-recovery abort, policy-before-caps admission, post-deploy patch counting, and stale-lock recovery; TLC pass + 4 break checks; 79 tests passing.
 - 2026-12-30 — **Cross-platform runner CLI delivered**: `scripts/mcness.mjs` controls doctor/test/prove/bench/reflect/cycle and background watcher/dashboard start/stop/restart/status/logs with safe dry-run default, PID/lock cleanup, and 4 tests; 83 tests passing.
 - 2026-12-30 — **Backlog scheduler fix**: watcher persists deferred backlog and retriggers after min-gap; cycle stops synthesizing at per-cycle candidate cap and reports `deferred_count`; dashboard shows watcher mode/deferred backlog and ignores stale dead-PID snapshots; 87 tests passing. Source: owner backlog report.
-- 2026-12-30 — **Apply-mode synthesis fix + quality gate delivered**: prompt/Researcher read `sample_details`; failed cycles preserve deferred backlog; `strategy/quality.ts` enforces evidence grounding, concrete non-boilerplate skill bodies, and rejects ungrounded proposals across heuristic/LLM/swarm/run-cycle/enforce; 93 tests passing. Source: live apply test.
+- 2026-12-30 — **Apply-mode synthesis fix + quality gate + mcrouter extension delivery**: prompt/Researcher read `sample_details`; failed cycles preserve deferred backlog; `strategy/quality.ts` enforces evidence grounding and rejects ungrounded/boilerplate proposals; headless workers load configured provider extensions explicitly (`models.json` `extensions`, `--no-session`); 94 tests passing. Source: live apply test.
+- 2026-12-30 — **Backlog resilience delivered**: evidence prefilter + prioritization, per-signature retry backoff with evidence-hash retry, abortable async per-cluster synthesis with timeout and live heartbeat/logs, `skipped_count`; 97 tests passing. Source: stuck-cycle diagnosis (m04573).
+- 2026-12-30 — **Owner-authorized caps relaxation**: `caps.yaml` wall 30→120m, candidates 100→500, min-gap 10→2m; `watch.ts` reads min-gap from caps; 98 tests passing. Source: owner instruction (m04778).

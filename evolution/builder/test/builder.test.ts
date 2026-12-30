@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { clusterSignals, type SignalEntry } from "../cluster.ts";
 import { synthesizeProposal } from "../strategy/propose.ts";
-import { admitCandidate } from "../enforce/admit.ts";
+import { admitCandidate, loadCaps } from "../enforce/admit.ts";
 import { evaluateGate } from "../enforce/gate.ts";
 import type { BenchRunSummary } from "../run-bench.ts";
 import { readFileSync, readdirSync } from "node:fs";
@@ -128,7 +128,8 @@ test("EV-3.3 (Admission Control): cap limit halts cycle and defers candidate", (
     explanation: "Improvement",
   };
 
-  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: 100, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
+  const cap = loadCaps(process.cwd()).caps.per_cycle.max_candidate_patches;
+  const res = admitCandidate(validL3Proposal, { patchesAttemptedThisCycle: cap, patchesAppliedThisWeek: 0 }, process.cwd(), { dryRun: true });
   assert.equal(res.admitted, false);
   assert.equal(res.deferred, true);
   assert.ok(res.reasons.some((r) => r.includes("deferred to next batch cycle")));

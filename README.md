@@ -27,7 +27,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
    - Berjalan di background di luar sesi coding interaktif.
    - Menjalankan reflector untuk memindai transkrip sesi dan melacak `pendingTurns` per sesi.
    - Terpicu oleh idle (15m), total turns (20), atau fallback interval (6h) sejak siklus terakhir.
-   - Memiliki anti-storm rate limit (min-gap 10m) dan locking eksklusif (`watch.lock`, `cycle.lock`).
+   - Memiliki anti-storm rate limit (min-gap dari `caps.yaml`, saat ini 2m; `--min-gap` override) dan locking eksklusif (`watch.lock`, `cycle.lock`).
    - Dijalankan sebagai daemon atau one-shot `--if-due`; tidak di-auto-spawn dari sesi pi.
 
 3. **Deterministic Benchmark Runner (`evolution/builder/run-bench.ts`)**:
@@ -36,7 +36,8 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 
 4. **Evolution Pipeline (`evolution/builder/run-cycle.ts`)**:
    - **Clustering (`cluster.ts`)**: Mengelompokkan sinyal error berulang ($\ge 2$ kali).
-   - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`)**: Default produksi `SwarmProposalSynthesizer` 3-agent (Researcher → Planner → Reviewer) dengan fallback `HeadlessPiSynthesizer`; `run-cycle.ts` memilihnya kecuali synthesizer di-inject atau dry-run.
+   - **Backlog Resilience (`cluster-attempts.ts`, `run-cycle.ts`)**: Cluster tanpa evidence konkret di-skip sebelum LLM; cluster yang gagal/ditolak masuk retry backoff eksponensial (6h→24h) dan di-retry hanya jika evidence berubah; cluster actionable diprioritaskan berdasarkan evidence + occurrence. Synthesis async per-cluster memakai timeout, AbortSignal, heartbeat live, dan log progress langsung; `skipped_count` dilaporkan terpisah dari `deferred_count`.
+   - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`)**: Default produksi `SwarmProposalSynthesizer` 3-agent (Researcher → Planner → Reviewer) dengan fallback `HeadlessPiSynthesizer`; `run-cycle.ts` memilihnya kecuali synthesizer di-inject atau dry-run. Headless workers memakai `--no-extensions --no-session` dan memuat provider extension yang dikonfigurasi `models.json` (`extensions`, mis. `~/.pi/agent/extensions/mcrouter/index.ts`) secara eksplisit lewat `--extension`.
    - **Quality Gate (`strategy/quality.ts`)**: Menolak proposal skill yang tipis/generic boilerplate/tanpa detail konkret, memvalidasi grounding terhadap evidence cluster, dan memblokir fallback fabrikasi saat evidence kosong.
    - **Admission Control (`enforce/admit.ts`)**: Memfilter pelanggaran L1/L2 dan batas kuota `caps.yaml`.
    - **Evaluation Gate (`enforce/gate.ts`)**: Menolak kandidat jika menyebabkan penurunan skor atau regresi pada task manapun.
@@ -52,7 +53,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 ## Perintah Kerja
 
 ```bash
-# Menjalankan seluruh test suite (93 unit & integration tests)
+# Menjalankan seluruh test suite (98 unit & integration tests)
 node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Menjalankan benchmark runner deterministik

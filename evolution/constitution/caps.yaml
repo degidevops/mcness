@@ -1,12 +1,13 @@
 # Hard resource limits for L6 autonomous cycles (R-EV-07)
-# Owner-only (L1). Mutations attempting to raise these caps are strictly rejected.
+# Owner-only (L1). Agent mutations attempting to raise these caps are rejected.
+# Owner-authorized amendment 2026-12-30: wall 120m, candidates 500, min-gap 2m.
 
 caps:
   per_cycle:
     max_tokens: 500000
-    max_wall_time_minutes: 30
-    max_candidate_patches: 100
-    min_gap_minutes: 10
+    max_wall_time_minutes: 120
+    max_candidate_patches: 500
+    min_gap_minutes: 2
   daily:
     max_cycles: 1000
   weekly:

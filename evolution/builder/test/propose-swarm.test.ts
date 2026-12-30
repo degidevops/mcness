@@ -170,6 +170,7 @@ else process.stdout.write(process.env.FAKE_PI_PROPOSAL);
       primary: "mock/model",
       fallbacks: [],
       timeout_seconds: 5,
+      extensions: ["~/.pi/agent/extensions/mcrouter/index.ts"],
     });
     const res = await synth.synthesize(mockQualifyingCluster, { root: "/tmp/root" });
     assert.equal(res?.id, "cand-prod-swarm");
@@ -182,6 +183,10 @@ else process.stdout.write(process.env.FAKE_PI_PROPOSAL);
       assert.ok(call.args.includes("--model"));
       assert.ok(call.args.includes("mock/model"));
       assert.ok(call.args.includes("--no-extensions"));
+      assert.ok(call.args.includes("--no-session"));
+      const extensionIndex = call.args.indexOf("--extension");
+      assert.ok(extensionIndex >= 0);
+      assert.ok(call.args[extensionIndex + 1].endsWith(".pi/agent/extensions/mcrouter/index.ts"));
     }
   } finally {
     if (prevBin !== undefined) process.env.MCNESS_PI_BIN = prevBin;

@@ -7,5 +7,14 @@
     "before_score": 1,
     "after_score": 1,
     "description": "Mitigate repeated tool_error (signature e424823f)"
+  },
+  {
+    "patch_id": "cand-0ac1161d-mya1fydr",
+    "applied_at": "2026-12-30T11:17:11.618Z",
+    "git_commit": "c1d667a02a6e04a299fd05dcdf8cdc5274939c79",
+    "trigger_signature": "0ac1161d",
+    "before_score": 1,
+    "after_score": 1,
+    "description": "Gate compress calls on acp_status recommended ranges"
   }
 ]

@@ -27,9 +27,9 @@ import {
   summarizeTriggerReasons,
   acquireLock,
   releaseLock,
-  DEFAULT_MIN_GAP_MINUTES,
   type WatchState,
 } from "./watch-core.ts";
+import { loadCaps } from "./enforce/admit.ts";
 
 const ROOT = process.cwd();
 const DIR_BUILDER = join(ROOT, "evolution", "builder");
@@ -45,7 +45,7 @@ const minGapIdx = args.indexOf("--min-gap");
 const MIN_GAP_MS =
   minGapIdx !== -1 && Number.isFinite(Number(args[minGapIdx + 1]))
     ? Number(args[minGapIdx + 1]) * 60 * 1000
-    : DEFAULT_MIN_GAP_MINUTES * 60 * 1000;
+    : loadCaps(ROOT).caps.per_cycle.min_gap_minutes * 60 * 1000;
 
 function log(msg: string): void {
   const line = `[${new Date().toISOString()}] ${msg}`;
@@ -96,11 +96,20 @@ async function runCycle(state: WatchState): Promise<void> {
   try {
     log(`evolution cycle starting (${DRY_RUN ? "dry-run" : "apply mode"}, min-gap ${Math.round(MIN_GAP_MS / 60000)}m)`);
     const { runEvolutionCycle } = await import("./run-cycle.ts");
-    const report = await runEvolutionCycle({ dryRun: DRY_RUN });
+    let liveLogged = false;
+    const report = await runEvolutionCycle({
+      dryRun: DRY_RUN,
+      onLog: (line) => {
+        liveLogged = true;
+        log(`  · ${line}`);
+      },
+    });
     const previousDeferred = state.deferredCount ?? 0;
     state.deferredCount = report.status === "failed" ? Math.max(previousDeferred, report.deferred_count) : report.deferred_count;
-    log(`cycle done: clusters=${report.clusters_found} qualifying=${report.qualifying_clusters} admitted=${report.admitted_count} applied=${report.applied_count} rejected=${report.rejected_count} deferred=${report.deferred_count} rollback=${report.rollback_occurred}`);
-    for (const n of report.notes) log(`  · ${n}`);
+    log(`cycle done: clusters=${report.clusters_found} qualifying=${report.qualifying_clusters} admitted=${report.admitted_count} applied=${report.applied_count} rejected=${report.rejected_count} skipped=${report.skipped_count} deferred=${report.deferred_count} rollback=${report.rollback_occurred}`);
+    if (!liveLogged) {
+      for (const n of report.notes) log(`  · ${n}`);
+    }
   } catch (err) {
     log(`cycle FAILED: ${String(err)}`);
   } finally {

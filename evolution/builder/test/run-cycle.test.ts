@@ -112,3 +112,142 @@ test("run-cycle: synthesizer quality gate rejects generic boilerplate proposals"
     else process.env.MCNESS_LEDGER_PATH = previousLedgerPath;
   }
 });
+
+function setupCycleRoot(prefix: string, entries: string[]): { root: string; ledgerPath: string } {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(root, "evolution", "ledger"), { recursive: true });
+  mkdirSync(join(root, "evolution", "bench", "suite"), { recursive: true });
+  writeFileSync(
+    join(root, "evolution", "bench", "suite", "smoke.ts"),
+    "export async function runTask() { return { pass: true, score: 1 }; }\n",
+  );
+  const ledgerPath = join(root, "evolution", "ledger", "signals.jsonl");
+  writeFileSync(ledgerPath, entries.join("\n") + "\n");
+  return { root, ledgerPath };
+}
+
+function makeSignal(signature: string, occurrence: number, detail: Record<string, unknown>): string {
+  return JSON.stringify({
+    ts: `2026-12-30T00:00:${String(occurrence).padStart(2, "0")}Z`,
+    type: "tool_error",
+    session_id: `s-${signature}-${occurrence}`,
+    entry_ref: `e-${signature}-${occurrence}`,
+    task_ref: null,
+    signature,
+    detail,
+  });
+}
+
+test("run-cycle: prefilters clusters without concrete evidence and prioritizes grounded clusters", async () => {
+  const entries: string[] = [];
+  for (let i = 0; i < 10; i++) entries.push(makeSignal("sig-no-evidence", i, { toolName: "bash", errorPreview: "failed" }));
+  for (let i = 0; i < 5; i++) entries.push(makeSignal("sig-high", i, { errorPreview: "ENOENT /tmp/high/input.json" }));
+  for (let i = 0; i < 2; i++) entries.push(makeSignal("sig-low", i, { errorPreview: "EACCES /tmp/low/file.json" }));
+  const { root, ledgerPath } = setupCycleRoot("mcness-cycle-sort-", entries);
+  const calls: string[] = [];
+  const previousLedgerPath = process.env.MCNESS_LEDGER_PATH;
+  process.env.MCNESS_LEDGER_PATH = ledgerPath;
+  try {
+    const report = await runEvolutionCycle({
+      dryRun: true,
+      root,
+      synthesizer: {
+        name: "capture-order",
+        synthesize: async (cluster) => {
+          calls.push(cluster.signature);
+          return null;
+        },
+      },
+    });
+    assert.deepEqual(calls, ["sig-high", "sig-low"]);
+    assert.equal(report.qualifying_clusters, 3);
+    assert.equal(report.skipped_count, 1);
+    assert.ok(report.notes.some((n) => n.includes("no concrete evidence tokens")));
+    assert.ok(report.notes.some((n) => n.includes("Prioritized 2 actionable cluster")));
+  } finally {
+    if (previousLedgerPath === undefined) delete process.env.MCNESS_LEDGER_PATH;
+    else process.env.MCNESS_LEDGER_PATH = previousLedgerPath;
+  }
+});
+
+test("run-cycle: backs off rejected clusters and retries when evidence changes", async () => {
+  const entries = [
+    makeSignal("sig-backoff", 0, { errorPreview: "ENOENT /tmp/backoff/input.json" }),
+    makeSignal("sig-backoff", 1, { errorPreview: "ENOENT /tmp/backoff/input.json" }),
+  ];
+  const { root, ledgerPath } = setupCycleRoot("mcness-cycle-backoff-", entries);
+  const calls: string[] = [];
+  const previousLedgerPath = process.env.MCNESS_LEDGER_PATH;
+  process.env.MCNESS_LEDGER_PATH = ledgerPath;
+  try {
+    const synthesizer = {
+      name: "null-capture",
+      synthesize: async (cluster: { signature: string }) => {
+        calls.push(cluster.signature);
+        return null;
+      },
+    };
+    const first = await runEvolutionCycle({ dryRun: true, root, synthesizer });
+    assert.equal(first.rejected_count, 1);
+    assert.equal(calls.length, 1);
+
+    const second = await runEvolutionCycle({ dryRun: true, root, synthesizer });
+    assert.equal(calls.length, 1);
+    assert.equal(second.skipped_count, 1);
+    assert.equal(second.rejected_count, 0);
+    assert.ok(second.notes.some((n) => n.includes("retry backoff")));
+
+    writeFileSync(
+      ledgerPath,
+      [
+        ...entries,
+        makeSignal("sig-backoff", 2, { errorPreview: "EACCES /tmp/backoff/other.json" }),
+      ].join("\n") + "\n",
+    );
+    const third = await runEvolutionCycle({ dryRun: true, root, synthesizer });
+    assert.equal(calls.length, 2);
+    assert.equal(third.rejected_count, 1);
+  } finally {
+    if (previousLedgerPath === undefined) delete process.env.MCNESS_LEDGER_PATH;
+    else process.env.MCNESS_LEDGER_PATH = previousLedgerPath;
+  }
+});
+
+test("run-cycle: times out hung synthesis, aborts its signal, and emits live heartbeats", async () => {
+  const entries = [
+    makeSignal("sig-hang", 0, { errorPreview: "ENOENT /tmp/hang/input.json" }),
+    makeSignal("sig-hang", 1, { errorPreview: "ENOENT /tmp/hang/input.json" }),
+  ];
+  const { root, ledgerPath } = setupCycleRoot("mcness-cycle-timeout-", entries);
+  const previousLedgerPath = process.env.MCNESS_LEDGER_PATH;
+  process.env.MCNESS_LEDGER_PATH = ledgerPath;
+  let capturedSignal: AbortSignal | undefined;
+  const logs: string[] = [];
+  try {
+    const report = await runEvolutionCycle({
+      dryRun: true,
+      root,
+      clusterTimeoutMs: 90,
+      heartbeatMs: 25,
+      onLog: (line) => logs.push(line),
+      synthesizer: {
+        name: "hang",
+        synthesize: (_cluster, context) => {
+          capturedSignal = context?.signal;
+          return new Promise(() => {});
+        },
+      },
+    });
+    assert.equal(capturedSignal?.aborted, true);
+    assert.equal(report.rejected_count, 1);
+    assert.equal(report.proposals_generated, 0);
+    assert.ok(report.notes.some((n) => n.includes("synthesis timed out")));
+    assert.ok(logs.some((line) => line.startsWith("Synthesizing cluster sig-hang")));
+    assert.ok(logs.some((line) => line.startsWith("Heartbeat: synthesizing cluster sig-hang")));
+    const attempts = await import("../cluster-attempts.ts").then((m) => m.readClusterAttempts(root));
+    assert.equal(attempts["sig-hang"]?.outcome, "timeout");
+  } finally {
+    if (previousLedgerPath === undefined) delete process.env.MCNESS_LEDGER_PATH;
+    else process.env.MCNESS_LEDGER_PATH = previousLedgerPath;
+  }
+});
