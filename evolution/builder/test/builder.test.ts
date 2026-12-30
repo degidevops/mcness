@@ -37,7 +37,11 @@ test("EV-3.1 & 3.2: repeated signal (>=2 occurrences) qualifies and produces L3 
       entry_ref: null,
       task_ref: null,
       signature: "repeated_sig",
-      detail: { err: "repeat 1" },
+      detail: {
+        toolName: "bash",
+        command: "node scripts/check.mjs",
+        errorPreview: "ENOENT: no such file or directory, open '/tmp/data/input.json'",
+      },
     },
     {
       ts: "2026-12-24T12:01:00Z",
@@ -46,7 +50,11 @@ test("EV-3.1 & 3.2: repeated signal (>=2 occurrences) qualifies and produces L3 
       entry_ref: null,
       task_ref: null,
       signature: "repeated_sig",
-      detail: { err: "repeat 2" },
+      detail: {
+        toolName: "bash",
+        command: "node scripts/check.mjs",
+        errorPreview: "ENOENT: no such file or directory, open '/tmp/data/input.json'",
+      },
     },
   ];
   const clusters = clusterSignals(entries, 2);

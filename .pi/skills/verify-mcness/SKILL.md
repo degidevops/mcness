@@ -1,6 +1,6 @@
 ---
 name: verify-mcness
-description: "Empirically drive and verify the mcness self-evolving harness features: out-of-band session reflector & ledger, benchmark runner, watcher daemon, web dashboard, statechart lifecycle engine, and multi-agent swarm integration."
+description: "Empirically drive and verify the mcness self-evolving harness features: out-of-band session reflector & ledger, benchmark runner, watcher daemon, web dashboard, statechart lifecycle engine, multi-agent swarm integration, cross-platform runner CLI, and proposal quality gate."
 disable-model-invocation: true
 ---
 
@@ -76,6 +76,18 @@ node --test evolution/bench/test/formal.test.ts
 ### Feature 6: Multi-Agent Swarm Synthesizer & Worktree Isolation Gate
 ```bash
 node --test evolution/builder/test/propose-swarm.test.ts evolution/builder/test/worktree-gate.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/deploy.test.ts
+```
+
+### Feature 7: Cross-Platform Runner CLI
+```bash
+node scripts/mcness.mjs help
+node scripts/mcness.mjs doctor
+node --test evolution/builder/test/runner.test.ts
+```
+
+### Feature 8: Proposal Quality Gate
+```bash
+node --test evolution/builder/test/quality.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/propose-swarm.test.ts evolution/builder/test/run-cycle.test.ts
 ```
 
 ## 4. Evidence

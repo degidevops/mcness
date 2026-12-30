@@ -30,7 +30,7 @@ node --test evolution/builder/test/watch.test.ts
 
 ### Expected Result
 1. `--if-due` runs cleanly, scans the isolated sessions directory, releases `watch.lock`, and exits 0 without triggering a cycle.
-2. 8 watcher unit tests pass, verifying trigger evaluation (idle/turns/fallback/min-gap), PID stealing, lock release, and CLI single-shot behavior.
+2. 10 watcher unit tests pass, verifying trigger evaluation (idle/turns/fallback/min-gap/backlog), compact reason summaries, PID stealing, lock release, and CLI single-shot behavior.
 
 ## Gotchas
 - The watcher handles SIGINT/SIGTERM by releasing its lock. If killed via SIGKILL, subsequent runs will steal the dead lock automatically after verifying PID non-existence.

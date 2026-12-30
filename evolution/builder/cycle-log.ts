@@ -9,6 +9,7 @@ export interface CycleLogEntry {
   admitted_count: number;
   applied_count: number;
   rejected_count: number;
+  deferred_count?: number;
   rollback_occurred: boolean;
   tokens_used: number;
   wall_time_minutes: number;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import {
   evaluateTriggers,
+  summarizeTriggerReasons,
   acquireLock,
   releaseLock,
   DEFAULT_MIN_GAP_MINUTES,
@@ -62,6 +63,26 @@ test("watch-core: min-gap anti-storm window suppresses all triggers", () => {
   const afterGap = evaluateTriggers(sessions, new Date(now - (gap + 60_000)).toISOString(), now);
   assert.equal(afterGap.due, true);
   assert.ok(afterGap.reasons.includes("turns:25"));
+});
+
+test("watch-core: backlog trigger fires after min-gap without pending turns", () => {
+  const now = Date.parse("2026-12-25T12:00:00Z");
+  const gap = DEFAULT_MIN_GAP_MINUTES * 60 * 1000;
+
+  const blocked = evaluateTriggers({}, new Date(now - 5 * 60 * 1000).toISOString(), now, { backlogCount: 42 });
+  assert.equal(blocked.due, false);
+
+  const due = evaluateTriggers({}, new Date(now - (gap + 60_000)).toISOString(), now, { backlogCount: 42 });
+  assert.equal(due.due, true);
+  assert.ok(due.reasons.includes("backlog:42"));
+
+  const none = evaluateTriggers({}, new Date(now - (gap + 60_000)).toISOString(), now);
+  assert.equal(none.due, false);
+});
+
+test("watch-core: trigger reasons stay compact in logs", () => {
+  const reasons = Array.from({ length: 7 }, (_, i) => `reason-${i}`);
+  assert.equal(summarizeTriggerReasons(reasons), "reason-0, reason-1, reason-2, reason-3, reason-4 (+2 more)");
 });
 
 test("watch-core: fallback trigger fires after fallback interval with pending activity", () => {
