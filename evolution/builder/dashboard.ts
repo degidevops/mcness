@@ -19,8 +19,10 @@ import { readStateSnapshot, type StateSnapshot } from "./statechart.ts";
 export interface DashboardData {
   status: {
     watcher_running: boolean;
+    watcher_mode: string | null;
     cycle_running: boolean;
     last_cycle_ts: string | null;
+    deferred_count: number;
     statechart: StateSnapshot;
   };
   backlog: Array<{
@@ -39,13 +41,20 @@ export interface DashboardData {
   recent_logs: string[];
 }
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isLockAlive(lockPath: string): boolean {
   if (!existsSync(lockPath)) return false;
   try {
-    const pid = parseInt(readFileSync(lockPath, "utf-8").trim(), 10);
-    if (!Number.isFinite(pid) || pid <= 0) return false;
-    process.kill(pid, 0);
-    return true;
+    return isPidAlive(parseInt(readFileSync(lockPath, "utf-8").trim(), 10));
   } catch {
     return false;
   }
@@ -60,10 +69,25 @@ export function collectDashboardData(root: string = process.cwd()): DashboardDat
   const notifPath = join(getMcnessHomeDir(root), "notifications.jsonl");
 
   let lastCycleTs: string | null = null;
+  let deferredCount = 0;
   if (existsSync(statePath)) {
     try {
       const s = JSON.parse(readFileSync(statePath, "utf-8"));
       lastCycleTs = s.lastCycleTs ?? null;
+      if (typeof s.deferredCount === "number" && Number.isFinite(s.deferredCount)) {
+        deferredCount = Math.max(0, Math.trunc(s.deferredCount));
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let watcherMode: string | null = null;
+  const runnerMetaPath = join(root, ".mcness-run", "watcher.pid");
+  if (existsSync(runnerMetaPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(runnerMetaPath, "utf-8"));
+      if (typeof meta.mode === "string") watcherMode = meta.mode;
     } catch {
       /* ignore */
     }
@@ -116,12 +140,28 @@ export function collectDashboardData(root: string = process.cwd()): DashboardDat
     }
   }
 
+  let statechart = readStateSnapshot(root);
+  if (statechart.macro_state !== "IDLE" && !isPidAlive(Number(statechart.pid))) {
+    const stalePid = statechart.pid;
+    const staleState = `${statechart.macro_state}/${statechart.micro_state}`;
+    statechart = {
+      ...statechart,
+      macro_state: "IDLE",
+      micro_state: "NONE",
+      current_candidate_id: undefined,
+      pid: 0,
+      details: `Stale snapshot ignored: cycle PID ${stalePid} is not running (previous state ${staleState}).`,
+    };
+  }
+
   return {
     status: {
       watcher_running: isLockAlive(watchLockPath),
+      watcher_mode: watcherMode,
       cycle_running: isLockAlive(cycleLockPath),
       last_cycle_ts: lastCycleTs,
-      statechart: readStateSnapshot(root),
+      deferred_count: deferredCount,
+      statechart,
     },
     backlog,
     completed: {
@@ -239,7 +279,7 @@ export function renderDashboardHtml(data: DashboardData): string {
         data.status.cycle_running
           ? '<span class="badge badge-warn">⚙️ CYCLE ACTIVE (In-Flight)</span>'
           : data.status.watcher_running
-          ? '<span class="badge badge-ok">🟢 WATCHER READY (Idle)</span>'
+          ? `<span class="badge badge-ok">🟢 WATCHER READY (${escapeHtml(data.status.watcher_mode ?? "unknown")}${data.status.deferred_count > 0 ? ` · ${data.status.deferred_count} deferred` : ""})</span>`
           : '<span class="badge badge-err">🔴 WATCHER STOPPED</span>'
       }
       <div class="refresh-note">Auto-refresh: 5s</div>
@@ -269,7 +309,7 @@ export function renderDashboardHtml(data: DashboardData): string {
     <div class="card" style="grid-column: span 2;">
       <h2>
         <span>📋 Antrean Masalah (Backlog)</span>
-        <span class="count">${data.backlog.length} klaster</span>
+        <span class="count">${data.backlog.length} klaster${data.status.deferred_count > 0 ? ` · ${data.status.deferred_count} deferred` : ""}</span>
       </h2>
       ${
         data.backlog.length === 0

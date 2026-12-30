@@ -16,6 +16,7 @@ export const DEFAULT_MIN_GAP_MINUTES = 10;
 
 export interface WatchState {
   lastCycleTs: string | null;
+  deferredCount?: number;
 }
 
 export interface SessionTriggerState {
@@ -28,6 +29,7 @@ export interface TriggerOptions {
   idleMs?: number;
   turnsThreshold?: number;
   fallbackMs?: number;
+  backlogCount?: number;
 }
 
 export interface TriggerEvaluation {
@@ -74,7 +76,17 @@ export function evaluateTriggers(
     reasons.push(`fallback:${Math.round((nowMs - lastCycleMs) / 60000)}m`);
   }
 
+  const backlogCount = Math.max(0, Math.trunc(options.backlogCount ?? 0));
+  if (backlogCount > 0) {
+    reasons.push(`backlog:${backlogCount}`);
+  }
+
   return { due: reasons.length > 0, reasons };
+}
+
+export function summarizeTriggerReasons(reasons: string[], max = 5): string {
+  if (reasons.length <= max) return reasons.join(", ");
+  return `${reasons.slice(0, max).join(", ")} (+${reasons.length - max} more)`;
 }
 
 export function acquireLock(

@@ -1,6 +1,7 @@
 import { readLedger, clusterSignals } from "./cluster.ts";
 import { getLedgerPath } from "./ledger-path.ts";
 import { synthesizeProposal } from "./strategy/propose.ts";
+import { validateProposalQuality } from "./strategy/quality.ts";
 import type { ProposalSynthesizer } from "./strategy/synthesizer-interface.ts";
 import type { CandidateProposal } from "./strategy/propose.ts";
 import { admitCandidate, loadCaps } from "./enforce/admit.ts";
@@ -18,6 +19,7 @@ import {
 } from "./cycle-log.ts";
 
 export interface CycleReport {
+  status?: "completed" | "failed";
   timestamp: string;
   clusters_found: number;
   qualifying_clusters: number;
@@ -25,6 +27,7 @@ export interface CycleReport {
   admitted_count: number;
   applied_count: number;
   rejected_count: number;
+  deferred_count: number;
   rollback_occurred: boolean;
   notes: string[];
 }
@@ -52,9 +55,11 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
   let clusters: ReturnType<typeof clusterSignals> = [];
   let qualifying: ReturnType<typeof clusterSignals> = [];
   let proposalsGenerated = 0;
+  let synthesisAttempts = 0;
   let admittedCount = 0;
   let appliedCount = 0;
   let rejectedCount = 0;
+  let deferredCount = 0;
   let rollbackOccurred = false;
   let tokensUsedThisCycle = 0;
   let cycleStatus: "completed" | "failed" = "completed";
@@ -74,6 +79,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
         admitted_count: 0,
         applied_count: 0,
         rejected_count: 0,
+        deferred_count: 0,
         rollback_occurred: false,
         notes,
       };
@@ -93,6 +99,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
           admitted_count: 0,
           applied_count: 0,
           rejected_count: 0,
+          deferred_count: 0,
           rollback_occurred: false,
           notes,
         };
@@ -160,6 +167,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
           admitted_count: admittedCount,
           applied_count: appliedCount,
           rejected_count: rejectedCount,
+          deferred_count: deferredCount,
           rollback_occurred: rollbackOccurred,
           notes,
         };
@@ -168,14 +176,26 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
 
     setState({ macro_state: "PROCESSING_QUEUE", micro_state: "NONE" });
 
-    for (const cluster of clustersToProcess) {
+    const maxCandidatePatches = caps.caps.per_cycle.max_candidate_patches;
+    for (let i = 0; i < clustersToProcess.length; i++) {
+      const cluster = clustersToProcess[i];
+      if (synthesisAttempts >= maxCandidatePatches) {
+        const remaining = clustersToProcess.length - i;
+        deferredCount += remaining;
+        notes.push(
+          `Per-cycle candidate patch cap reached (${synthesisAttempts} >= ${maxCandidatePatches}); deferring ${remaining} remaining cluster(s).`
+        );
+        break;
+      }
       const wallTimeMinutes = (Date.now() - startedAt) / 60000;
       if (
         wallTimeMinutes >= caps.caps.per_cycle.max_wall_time_minutes ||
         tokensUsedThisCycle >= caps.caps.per_cycle.max_tokens
       ) {
+        const remaining = clustersToProcess.length - i;
+        deferredCount += remaining;
         notes.push(
-          `Per-cycle cap reached before cluster ${cluster.signature} (wall=${wallTimeMinutes.toFixed(2)}m, tokens=${tokensUsedThisCycle}); deferring remaining clusters.`
+          `Per-cycle cap reached before cluster ${cluster.signature} (wall=${wallTimeMinutes.toFixed(2)}m, tokens=${tokensUsedThisCycle}); deferring ${remaining} remaining cluster(s).`
         );
         break;
       }
@@ -186,17 +206,36 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
         details: `Synthesizing proposal for ${cluster.signature}`,
       });
 
+      synthesisAttempts++;
       let proposal: CandidateProposal | null = null;
-      if (dryRun && !synthesizer) {
+      if (synthesizer) {
+        proposal = await synthesizer.synthesize(cluster, { root });
+      } else if (dryRun) {
         proposal = synthesizeProposal(cluster);
-      } else {
-        proposal = synthesizer ? await synthesizer.synthesize(cluster, { root }) : null;
-        if (!proposal) proposal = synthesizeProposal(cluster);
       }
       tokensUsedThisCycle += synthesizer?.getLastTokenUsage?.() ?? 0;
-      if (!proposal) continue;
+      if (!proposal) {
+        rejectedCount++;
+        setState({
+          macro_state: "PROCESSING_QUEUE",
+          micro_state: "REJECTED",
+        });
+        notes.push(`No grounded proposal generated for cluster ${cluster.signature}; skipped.`);
+        continue;
+      }
 
       proposalsGenerated++;
+      const quality = validateProposalQuality(proposal, cluster);
+      if (!quality.valid) {
+        rejectedCount++;
+        setState({
+          macro_state: "PROCESSING_QUEUE",
+          micro_state: "REJECTED",
+          current_candidate_id: proposal.id,
+        });
+        notes.push(`Candidate ${proposal.id} REJECTED by quality gate: ${quality.reasons.join("; ")}`);
+        continue;
+      }
       const attemptedBefore = proposalsGenerated - 1;
 
       setState({
@@ -221,6 +260,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
       );
       if (!admission.admitted) {
         if (admission.deferred) {
+          deferredCount++;
           setState({
             macro_state: "PROCESSING_QUEUE",
             micro_state: "DEFERRED",
@@ -344,6 +384,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
             admitted_count: admittedCount,
             applied_count: appliedCount,
             rejected_count: rejectedCount,
+            deferred_count: deferredCount,
             rollback_occurred: rollbackOccurred,
             tokens_used: tokensUsedThisCycle,
             wall_time_minutes: Number(wallTimeMinutes.toFixed(4)),
@@ -358,6 +399,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
   }
 
   return {
+    status: cycleStatus,
     timestamp: new Date().toISOString(),
     clusters_found: clusters.length,
     qualifying_clusters: qualifying.length,
@@ -365,6 +407,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
     admitted_count: admittedCount,
     applied_count: appliedCount,
     rejected_count: rejectedCount,
+    deferred_count: deferredCount,
     rollback_occurred: rollbackOccurred,
     notes,
   };

@@ -37,6 +37,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 4. **Evolution Pipeline (`evolution/builder/run-cycle.ts`)**:
    - **Clustering (`cluster.ts`)**: Mengelompokkan sinyal error berulang ($\ge 2$ kali).
    - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`)**: Default produksi `SwarmProposalSynthesizer` 3-agent (Researcher → Planner → Reviewer) dengan fallback `HeadlessPiSynthesizer`; `run-cycle.ts` memilihnya kecuali synthesizer di-inject atau dry-run.
+   - **Quality Gate (`strategy/quality.ts`)**: Menolak proposal skill yang tipis/generic boilerplate/tanpa detail konkret, memvalidasi grounding terhadap evidence cluster, dan memblokir fallback fabrikasi saat evidence kosong.
    - **Admission Control (`enforce/admit.ts`)**: Memfilter pelanggaran L1/L2 dan batas kuota `caps.yaml`.
    - **Evaluation Gate (`enforce/gate.ts`)**: Menolak kandidat jika menyebabkan penurunan skor atau regresi pada task manapun.
    - **Atomic Apply & Rollback (`enforce/apply.ts`, `enforce/rollback.ts`)**: Menerapkan patch dengan commit metadata terstruktur atau me-rollback jika terjadi anomali.
@@ -51,7 +52,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 ## Perintah Kerja
 
 ```bash
-# Menjalankan seluruh test suite (79 unit & integration tests)
+# Menjalankan seluruh test suite (93 unit & integration tests)
 node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Menjalankan benchmark runner deterministik
@@ -63,6 +64,27 @@ node evolution/builder/run-cycle.ts
 # Memeriksa status watcher out-of-band
 node evolution/builder/watch.ts --if-due
 ```
+
+### Runner CLI lintas platform (`scripts/mcness.mjs`)
+Zero-dependency Node runner untuk Linux, macOS, Termux, dan Windows:
+
+```bash
+node scripts/mcness.mjs doctor
+node scripts/mcness.mjs test
+node scripts/mcness.mjs prove
+node scripts/mcness.mjs start            # watcher background (default aman: --dry-run)
+node scripts/mcness.mjs start dashboard  # dashboard background di 127.0.0.1:3110
+node scripts/mcness.mjs start all        # watcher + dashboard
+node scripts/mcness.mjs start watcher --apply  # siklus nyata (tanpa --dry-run)
+node scripts/mcness.mjs status           # cek PID/lock/log service
+node scripts/mcness.mjs logs watcher --follow
+node scripts/mcness.mjs stop all
+node scripts/mcness.mjs restart watcher
+node scripts/mcness.mjs watch --if-due --dry-run   # foreground one-shot
+node scripts/mcness.mjs dashboard --port 3110     # foreground dashboard
+```
+
+Default `start` memakai mode aman `--dry-run`; mode apply harus eksplisit dengan `--apply`. State runtime (PID metadata + log) disimpan di `.mcness-run/` (gitignored). Override root via env `MCNESS_ROOT`, port dashboard via `--port` atau env `MCNESS_PORT`.
 
 ---
 

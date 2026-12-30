@@ -5,6 +5,7 @@ import type { SignalCluster } from "../cluster.ts";
 import type { CandidateProposal } from "./propose.ts";
 import type { ProposalSynthesizer } from "./synthesizer-interface.ts";
 import { buildSynthesisPrompt } from "./prompt.ts";
+import { validateProposalQuality } from "./quality.ts";
 
 export interface ModelsConfig {
   primary: string;
@@ -138,7 +139,9 @@ export class HeadlessPiSynthesizer implements ProposalSynthesizer {
         const candidate = extractProposalJson(rawOutput);
         if (candidate) {
           candidate.trigger_signature = cluster.signature;
-          return candidate;
+          if (validateProposalQuality(candidate, cluster).valid) {
+            return candidate;
+          }
         }
       }
     }

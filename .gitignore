@@ -4,6 +4,9 @@
 # Sinyal runtime dinamis dari reflector out-of-band (skema ada di SCHEMA.md)
 evolution/ledger/signals.jsonl
 
+# Runtime runner CLI (background PID/log)
+.mcness-run/
+
 # Status & log runtime watcher/builder lokal
 evolution/builder/*.lock
 evolution/builder/watch-state.json

@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { runReflection, loadReflectState, resetPendingTurns, getSessionsRoot } from "./reflect.ts";
 import {
   evaluateTriggers,
+  summarizeTriggerReasons,
   acquireLock,
   releaseLock,
   DEFAULT_MIN_GAP_MINUTES,
@@ -59,14 +60,23 @@ function log(msg: string): void {
 
 function loadState(): WatchState {
   try {
-    const raw = JSON.parse(readFileSync(STATE_PATH, "utf-8")) as { lastCycleTs?: unknown };
+    const raw = JSON.parse(readFileSync(STATE_PATH, "utf-8")) as {
+      lastCycleTs?: unknown;
+      deferredCount?: unknown;
+    };
     if (typeof raw.lastCycleTs === "string" || raw.lastCycleTs === null) {
-      return { lastCycleTs: raw.lastCycleTs };
+      const deferredCount =
+        typeof raw.deferredCount === "number" && Number.isFinite(raw.deferredCount)
+          ? Math.max(0, Math.trunc(raw.deferredCount))
+          : raw.lastCycleTs
+            ? 1
+            : 0;
+      return { lastCycleTs: raw.lastCycleTs, deferredCount };
     }
   } catch {
     /* fallthrough → fresh state */
   }
-  return { lastCycleTs: null };
+  return { lastCycleTs: null, deferredCount: 0 };
 }
 
 function saveState(state: WatchState): void {
@@ -87,7 +97,9 @@ async function runCycle(state: WatchState): Promise<void> {
     log(`evolution cycle starting (${DRY_RUN ? "dry-run" : "apply mode"}, min-gap ${Math.round(MIN_GAP_MS / 60000)}m)`);
     const { runEvolutionCycle } = await import("./run-cycle.ts");
     const report = await runEvolutionCycle({ dryRun: DRY_RUN });
-    log(`cycle done: clusters=${report.clusters_found} qualifying=${report.qualifying_clusters} admitted=${report.admitted_count} applied=${report.applied_count} rejected=${report.rejected_count} rollback=${report.rollback_occurred}`);
+    const previousDeferred = state.deferredCount ?? 0;
+    state.deferredCount = report.status === "failed" ? Math.max(previousDeferred, report.deferred_count) : report.deferred_count;
+    log(`cycle done: clusters=${report.clusters_found} qualifying=${report.qualifying_clusters} admitted=${report.admitted_count} applied=${report.applied_count} rejected=${report.rejected_count} deferred=${report.deferred_count} rollback=${report.rollback_occurred}`);
     for (const n of report.notes) log(`  · ${n}`);
   } catch (err) {
     log(`cycle FAILED: ${String(err)}`);
@@ -133,9 +145,10 @@ async function main(): Promise<void> {
       const reflectState = loadReflectState();
       const trigger = evaluateTriggers(reflectState.sessions, state.lastCycleTs, Date.now(), {
         minGapMs: MIN_GAP_MS,
+        backlogCount: state.deferredCount ?? 0,
       });
       if (trigger.due) {
-        log(`reflection trigger(s): ${trigger.reasons.join(", ")}`);
+        log(`reflection trigger(s): ${summarizeTriggerReasons(trigger.reasons)}`);
         await runCycle(state);
       } else if (IF_DUE) {
         log("no reflection trigger due — no cycle");

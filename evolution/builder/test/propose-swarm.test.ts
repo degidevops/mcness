@@ -9,6 +9,7 @@ import {
   buildReviewerPrompt,
   type SwarmAgentRunner,
 } from "../strategy/propose-swarm.ts";
+import { buildSynthesisPrompt } from "../strategy/prompt.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,15 @@ const mockQualifyingCluster: SignalCluster = {
   count: 3,
   first_seen: "2026-12-27T10:00:00Z",
   last_seen: "2026-12-27T10:15:00Z",
-  samples: [{ detail: { toolName: "bash", errorPreview: "exit code 1" } }],
+  sample_details: [
+    {
+      detail: {
+        toolName: "bash",
+        command: "node scripts/run.mjs",
+        errorPreview: "ENOMEM: cannot allocate memory while opening /tmp/swarm-input.json",
+      },
+    },
+  ],
   qualifies_for_patch: true,
 };
 
@@ -56,15 +65,16 @@ test("SwarmProposalSynthesizer: executes 3-agent pipeline (Researcher -> Planner
     target_layer: "L3",
     trigger_signature: "test_cluster_sig",
     title: "Swarm-synthesized mitigation",
-    description: "Fixes bash tool error",
+    description: "Fixes bash ENOMEM failure during script execution",
     changes: [
       {
         path: "evolution/artifacts/skills/bash-helper/SKILL.md",
         action: "create",
-        content: "---\nname: bash-helper\ndescription: Helps with bash\n---\n# Bash Helper",
+        content:
+          "---\nname: bash-helper\ndescription: Handles ENOMEM failures from bash script execution\n---\n# Bash ENOMEM helper\n\nWhen the `bash` tool reports ENOMEM while running a script, inspect the failing command and the referenced `/tmp/swarm-input.json` input. Reproduce the failure with a reduced input, capture the non-zero exit code, and apply the minimal Layer 3 artifact change that avoids the memory spike before rerunning the benchmark.\n",
       },
     ],
-    explanation: "Fixes bash error root cause",
+    explanation: "Grounded in bash ENOMEM failure evidence from the cluster",
   };
 
   const mockRunner: SwarmAgentRunner = async (agent, prompt) => {
@@ -124,15 +134,16 @@ test("createDefaultSwarmSynthesizer: production runner invokes pi for all three 
     target_layer: "L3",
     trigger_signature: "test_cluster_sig",
     title: "Production swarm run",
-    description: "desc",
+    description: "Fixes bash ENOMEM failure during production script execution",
     changes: [
       {
         path: "evolution/artifacts/skills/prod-helper/SKILL.md",
         action: "create",
-        content: "---\nname: prod-helper\ndescription: Prod helper\n---\n# Prod Helper",
+        content:
+          "---\nname: prod-helper\ndescription: Handles ENOMEM failures during bash script execution\n---\n# Production ENOMEM helper\n\nWhen the `bash` tool reports ENOMEM while running a script, inspect the failing command and the referenced `/tmp/swarm-input.json` input. Reproduce the failure with a reduced input, capture the non-zero exit code, and apply the minimal Layer 3 artifact change that avoids the memory spike before rerunning the benchmark.\n",
       },
     ],
-    explanation: "exp",
+    explanation: "Grounded production swarm proposal for ENOMEM failure",
   };
   writeFileSync(
     fakePi,
@@ -198,4 +209,10 @@ test("SwarmProposalSynthesizer: falls back on unexpected runner exception", asyn
   const synth = new SwarmProposalSynthesizer(failingRunner, mockFallback);
   await synth.synthesize(mockQualifyingCluster);
   assert.equal(fallbackCalled, true);
+});
+
+test("buildSynthesisPrompt: renders sample_details from real SignalCluster shape", () => {
+  const prompt = buildSynthesisPrompt(mockQualifyingCluster);
+  assert.match(prompt, /swarm-input\.json/);
+  assert.match(prompt, /test_cluster_sig/);
 });

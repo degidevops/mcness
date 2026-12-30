@@ -11,7 +11,7 @@ Your task is to analyze a repeated failure signature recorded in the system ledg
 - First Seen: ${cluster.first_seen}
 - Last Seen: ${cluster.last_seen}
 - Samples / Detail:
-${JSON.stringify(cluster.samples.slice(0, 3), null, 2)}
+${JSON.stringify(cluster.sample_details.slice(0, 3), null, 2)}
 
 ${context ? `### Additional Context:\n${JSON.stringify(context, null, 2)}\n` : ""}
 
@@ -22,8 +22,12 @@ ${context ? `### Additional Context:\n${JSON.stringify(context, null, 2)}\n` : "
    - A skill file (e.g. evolution/artifacts/skills/<name>/SKILL.md).
    - An extension file (e.g. evolution/artifacts/extensions/<name>/index.ts or evolution/ledger/core.ts).
 3. Every "create" or "modify" change MUST include the COMPLETE replacement file content in the content field (never send a diff-only modify; diff is informational only and is ignored). "delete" must omit content. Paths must be repo-relative and must not contain '..' or absolute paths.
-4. Never run shell commands to discover state; rely only on the cluster data above. Do not claim tests or benchmarks ran unless the gate actually runs them.
-5. Output MUST be valid JSON and NOTHING ELSE (no markdown wrap, no conversational prose, no thinking outside json).
+4. Ground the proposal in at least one concrete evidence item from Samples above (file path, command, module name, error code, or output fragment). Generic advice that could apply to any failure will be rejected.
+5. Do NOT use generic boilerplate such as "investigate the exact failed operation", "reproduce it, identify the root cause", "apply the smallest Layer 3 correction", "rerun the full benchmark gate", or "mitigation guidance for repeated signals".
+6. Skill bodies must be at least 160 characters and 25 words, and must include concrete operational detail (backticked command/path/error token) plus explicit verification steps.
+7. Title must be at least 5 chars, description and explanation at least 15 chars each, and changes must be non-empty.
+8. Never run shell commands to discover state; rely only on the cluster data above. Do not claim tests or benchmarks ran unless the gate actually runs them.
+9. Output MUST be valid JSON and NOTHING ELSE (no markdown wrap, no conversational prose, no thinking outside json).
 
 ### Output Schema:
 {

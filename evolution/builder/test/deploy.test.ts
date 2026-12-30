@@ -26,7 +26,8 @@ test("deployCandidate: Gate G4 simulation — deploys skills and extensions to g
         {
           path: "evolution/artifacts/skills/auto-explain/SKILL.md",
           action: "create",
-          content: "---\nname: auto-explain\ndescription: Explains errors\n---\n# Explainer\n",
+          content:
+            "---\nname: auto-explain\ndescription: Explains errors\n---\n# Explainer\n\nWhen the `bash` tool exits non-zero, inspect the failing command and input file at `/tmp/explain.json`. Reproduce the error, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the fix.\n",
         },
         {
           path: "evolution/artifacts/extensions/auto-guard/index.ts",
@@ -93,7 +94,8 @@ test("deployCandidate: Gate G4 + dstack sync — mirrors evolved artifacts into 
         {
           path: "evolution/artifacts/skills/dstack-skill/SKILL.md",
           action: "create",
-          content: "---\nname: dstack-skill\ndescription: Tested skill\n---\n# Content\n",
+          content:
+            "---\nname: dstack-skill\ndescription: Tested skill\n---\n# Content\n\nWhen the `bash` tool exits non-zero, inspect the failing command and input file at `/tmp/dstack.json`. Reproduce the error, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the fix.\n",
         },
         {
           path: "evolution/artifacts/extensions/dstack-ext/index.ts",
@@ -155,7 +157,8 @@ test("deployCandidate: dstack sync mirrors deletes and passes PI_AGENT_DIR to sy
         {
           path: "evolution/artifacts/skills/removable/SKILL.md",
           action: "create",
-          content: "---\nname: removable\ndescription: Removable test skill\n---\n# Removable\n",
+          content:
+            "---\nname: removable\ndescription: Removable test skill\n---\n# Removable\n\nWhen the `bash` tool exits non-zero, inspect the failing command and input file at `/tmp/removable.json`. Reproduce the error, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the fix.\n",
         },
       ],
       explanation: "create",
@@ -270,7 +273,8 @@ test("deployCandidate: rolls back deployed files if notification broadcast fails
         {
           path: "evolution/artifacts/skills/rollback-skill/SKILL.md",
           action: "create",
-          content: "---\nname: rollback-skill\ndescription: Rollback test\n---\n# Body\n",
+          content:
+            "---\nname: rollback-skill\ndescription: Rollback test\n---\n# Body\n\nWhen the `bash` tool exits non-zero, inspect the failing command and input file at `/tmp/rollback.json`. Reproduce the error, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the fix.\n",
         },
       ],
       explanation: "rollback test",

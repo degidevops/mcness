@@ -34,7 +34,8 @@ test("evaluateInIsolatedWorktree: evaluates candidate in worktree and cleans up 
       {
         path: "evolution/artifacts/skills/test-wt-skill/SKILL.md",
         action: "create",
-        content: "---\nname: test-wt-skill\ndescription: A temporary test skill\n---\n# Test",
+        content:
+          "---\nname: test-wt-skill\ndescription: A temporary test skill\n---\n# Test\n\nWhen the `bash` tool exits non-zero, inspect the failing command and input file at `/tmp/worktree.json`. Reproduce the error, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the fix.",
       },
     ],
     explanation: "Testing worktree isolation",

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as nodeModule from "node:module";
 import type { CandidateProposal } from "../strategy/propose.ts";
 import { normalizeSafeRelativePath } from "../path-safety.ts";
+import { findGenericBoilerplate, validateSkillBodyQuality } from "../strategy/quality.ts";
 import { validateCandidatePolicy } from "./admit.ts";
 
 export interface ArtifactValidationResult {
@@ -32,6 +33,9 @@ export function validateSkillContent(content: string, path: string): { valid: bo
   const body = content.slice(frontmatterMatch[0].length).trim();
   if (!body) {
     reasons.push(`Skill ${path} has empty instruction body`);
+  } else {
+    const bodyQuality = validateSkillBodyQuality(content, path);
+    reasons.push(...bodyQuality.reasons);
   }
   return { valid: reasons.length === 0, reasons };
 }
@@ -126,6 +130,17 @@ export function validateSwarmAgentContent(content: string, path: string): { vali
 
 export function validateProposalArtifacts(candidate: CandidateProposal): ArtifactValidationResult {
   const reasons: string[] = [...validateCandidatePolicy(candidate)];
+  const boilerplate = findGenericBoilerplate(
+    [
+      candidate.title,
+      candidate.description,
+      candidate.explanation,
+      ...candidate.changes.map((change) => change.content ?? ""),
+    ].join("\n")
+  );
+  if (boilerplate) {
+    reasons.push(`Proposal contains generic boilerplate phrase: "${boilerplate}"`);
+  }
   for (const ch of candidate.changes) {
     const safePath = normalizeSafeRelativePath(ch.path);
     if (!safePath) continue;

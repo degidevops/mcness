@@ -25,7 +25,8 @@ name: my-skill
 description: Solves common issues
 ---
 # Instructions
-Step 1...
+
+When the \`bash\` tool exits non-zero, inspect the failing command and verify the input file at \`/tmp/example.json\`. Reproduce the error, apply the minimal Layer 3 artifact change, and rerun the benchmark task to confirm the failure is resolved. Record the exit code and verification output.
 `;
   const res = validateSkillContent(content, "evolution/artifacts/skills/my-skill/SKILL.md");
   assert.equal(res.valid, true);
@@ -176,7 +177,7 @@ test("runSmokeTest: Gate G3 simulation — rejects skill that fails runtime disc
       {
         path: "evolution/artifacts/skills/broken/SKILL.md",
         action: "create",
-        content: `---\nname: broken\ndescription: Broken skill runtime\n---\nBody`,
+        content: `---\nname: broken\ndescription: Broken skill runtime\n---\n# Broken runtime check\n\nWhen the \`bash\` tool exits non-zero, inspect the command and the input file at \`/tmp/broken.json\`. Reproduce the failure, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the result.`,
       },
     ],
     explanation: "should be rejected",
@@ -204,7 +205,8 @@ test("evaluateGate: integrates artifact validation and smoke test", () => {
       {
         path: "evolution/artifacts/skills/valid/SKILL.md",
         action: "create",
-        content: "---\nname: valid\ndescription: valid desc\n---\nBody",
+        content:
+          "---\nname: valid\ndescription: valid desc\n---\n# Valid skill\n\nWhen the `bash` tool exits non-zero, inspect the failing command and the input file at `/tmp/valid.json`. Reproduce the failure, capture the exit code, and apply the minimal Layer 3 artifact change before rerunning the benchmark task to confirm the result.",
       },
     ],
     explanation: "ok",
@@ -232,4 +234,20 @@ test("evaluateGate: integrates artifact validation and smoke test", () => {
   const gateBad = evaluateGate(dummyBenchSummary, dummyBenchSummary, 0.0, invalidCand);
   assert.equal(gateBad.passed, false);
   assert.ok(gateBad.reasons.some((r) => r.includes("missing YAML frontmatter")));
+});
+
+test("validateSkillContent: rejects thin or generic boilerplate skill bodies", () => {
+  const thin = validateSkillContent(
+    "---\nname: thin-skill\ndescription: Thin skill body\n---\n# Thin\n",
+    "evolution/artifacts/skills/thin/SKILL.md"
+  );
+  assert.equal(thin.valid, false);
+  assert.ok(thin.reasons.some((r) => r.includes("too thin")));
+
+  const generic = validateSkillContent(
+    "---\nname: generic-skill\ndescription: Generic mitigation skill\n---\n# Auto-Generated Mitigation Guidance\n\nWhen signature `sig` repeats, investigate the exact failed operation. Reproduce it, identify the root cause, apply the smallest Layer 3 correction, and rerun the full benchmark gate. This guidance is intentionally long enough to exceed one hundred and sixty characters while remaining generic.\n",
+    "evolution/artifacts/skills/generic/SKILL.md"
+  );
+  assert.equal(generic.valid, false);
+  assert.ok(generic.reasons.some((r) => r.includes("generic boilerplate")));
 });
