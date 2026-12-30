@@ -1,6 +1,7 @@
 {
-  "primary": "auto-route/gemini-4-carbon",
+  "primary": "mcrouter/auto",
   "fallbacks": [],
   "timeout_seconds": 180,
-  "max_retries": 2
+  "max_retries": 2,
+  "extensions": ["~/.pi/agent/extensions/mcrouter/index.ts"]
 }

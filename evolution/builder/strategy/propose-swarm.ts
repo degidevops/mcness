@@ -1,8 +1,14 @@
-import { execFileSync } from "node:child_process";
 import type { SignalCluster } from "../cluster.ts";
 import type { CandidateProposal } from "./propose.ts";
 import type { ProposalSynthesizer } from "./synthesizer-interface.ts";
-import { HeadlessPiSynthesizer, extractProposalJson, type ModelsConfig, loadModelsConfig } from "./propose-llm.ts";
+import {
+  HeadlessPiSynthesizer,
+  extractProposalJson,
+  buildHeadlessPiArgs,
+  runHeadlessPi,
+  type ModelsConfig,
+  loadModelsConfig,
+} from "./propose-llm.ts";
 import { extractClusterEvidenceTokens, validateProposalQuality } from "./quality.ts";
 
 const MAX_SWARM_TIMEOUT_MS = 180_000;
@@ -10,14 +16,15 @@ const MAX_SWARM_TIMEOUT_MS = 180_000;
 /** Production Pi-backed runner for one swarm role turn. */
 export function createDefaultSwarmAgentRunner(config: ModelsConfig = loadModelsConfig()): SwarmAgentRunner {
   const model = config.primary;
-  return async (_agent, prompt, timeoutMs) => {
+  return async (_agent, prompt, timeoutMs, signal) => {
     const bin = process.env.MCNESS_PI_BIN || process.env.PI_SWARM_PI_BIN || "pi";
     const timeout = Math.max(1, Math.min(timeoutMs || MAX_SWARM_TIMEOUT_MS, MAX_SWARM_TIMEOUT_MS));
-    return execFileSync(bin, ["-p", "--model", model, "--no-extensions", prompt], {
-      encoding: "utf8",
+    return runHeadlessPi(
+      bin,
+      buildHeadlessPiArgs(model, prompt, config.extensions),
       timeout,
-      maxBuffer: 4 * 1024 * 1024,
-    });
+      signal,
+    );
   };
 }
 
@@ -29,7 +36,12 @@ export function createDefaultSwarmSynthesizer(
 }
 
 export interface SwarmAgentRunner {
-  (agent: "researcher" | "planner" | "reviewer", prompt: string, timeoutMs: number): Promise<string>;
+  (
+    agent: "researcher" | "planner" | "reviewer",
+    prompt: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string>;
 }
 
 /**
@@ -161,21 +173,25 @@ export class SwarmProposalSynthesizer implements ProposalSynthesizer {
     }
 
     const timeoutMs = Math.min(Math.max(1, (this.config.timeout_seconds ?? 90) * 1000), 180_000);
+    const rawSignal = context?.signal;
+    const signal = rawSignal instanceof AbortSignal ? rawSignal : undefined;
 
     try {
       // Step 1: Researcher agent investigates the friction cluster
       const researchPrompt = buildResearcherPrompt(cluster, context);
-      const researchFindings = await this.runner("researcher", researchPrompt, timeoutMs);
+      const researchFindings = await this.runner("researcher", researchPrompt, timeoutMs, signal);
       this.lastTokensUsed += Math.ceil((researchPrompt.length + researchFindings.length) / 4);
+      if (signal?.aborted) return null;
 
       // Step 2: Planner agent formulates candidate proposal
       const plannerPrompt = buildPlannerPrompt(cluster, researchFindings);
-      const plannerOutput = await this.runner("planner", plannerPrompt, timeoutMs);
+      const plannerOutput = await this.runner("planner", plannerPrompt, timeoutMs, signal);
       this.lastTokensUsed += Math.ceil((plannerPrompt.length + plannerOutput.length) / 4);
+      if (signal?.aborted) return null;
 
       // Step 3: Reviewer agent verifies constitutional compliance
       const reviewerPrompt = buildReviewerPrompt(plannerOutput, cluster);
-      const reviewerOutput = await this.runner("reviewer", reviewerPrompt, timeoutMs);
+      const reviewerOutput = await this.runner("reviewer", reviewerPrompt, timeoutMs, signal);
       this.lastTokensUsed += Math.ceil((reviewerPrompt.length + reviewerOutput.length) / 4);
 
       if (reviewerOutput.trim().startsWith("REJECTED")) {
@@ -190,6 +206,7 @@ export class SwarmProposalSynthesizer implements ProposalSynthesizer {
         }
       }
     } catch {
+      if (signal?.aborted) return null;
       // On any swarm pipeline failure, gracefully fallback to headless single-shot
     }
 

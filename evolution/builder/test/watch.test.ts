@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -138,4 +138,26 @@ test("watch daemon: --if-due single shot exits cleanly with no sessions and rele
   });
   assert.equal(res.code, 0, "--if-due must exit 0 when nothing is due");
   assert.equal(existsSync(join(tmp, "evolution/builder/watch.lock")), false, "watch.lock must be released on exit");
+});
+
+test("watch daemon: derives min-gap from constitution caps.yaml", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "watch-caps-"));
+  mkdirSync(join(tmp, "evolution", "builder"), { recursive: true });
+  mkdirSync(join(tmp, "evolution", "constitution"), { recursive: true });
+  mkdirSync(join(tmp, "sessions"), { recursive: true });
+  writeFileSync(
+    join(tmp, "evolution", "constitution", "caps.yaml"),
+    "caps:\n  per_cycle:\n    max_tokens: 500000\n    max_wall_time_minutes: 120\n    max_candidate_patches: 500\n    min_gap_minutes: 2\n  daily:\n    max_cycles: 1000\n  weekly:\n    max_tokens: 10000000\n    max_applied_patches: 1000\n",
+  );
+  const res = await new Promise<{ code: number | null }>((resolve) => {
+    const c = spawn(process.execPath, [join(process.cwd(), "evolution/builder/watch.ts"), "--if-due", "--dry-run"], {
+      cwd: tmp,
+      stdio: "ignore",
+      env: { ...process.env, MCNESS_SESSIONS_DIR: join(tmp, "sessions"), MCNESS_HOME: tmp },
+    });
+    c.on("exit", (code) => resolve({ code }));
+  });
+  assert.equal(res.code, 0);
+  const log = readFileSync(join(tmp, "evolution", "reports", "watcher.log"), "utf-8");
+  assert.match(log, /min-gap 2m/);
 });

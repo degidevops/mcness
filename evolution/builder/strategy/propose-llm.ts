@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import type { SignalCluster } from "../cluster.ts";
 import type { CandidateProposal } from "./propose.ts";
 import type { ProposalSynthesizer } from "./synthesizer-interface.ts";
@@ -12,6 +13,7 @@ export interface ModelsConfig {
   fallbacks: string[];
   timeout_seconds?: number;
   max_retries?: number;
+  extensions?: string[];
 }
 
 export function loadModelsConfig(root: string = process.cwd()): ModelsConfig {
@@ -83,21 +85,80 @@ export function extractProposalJson(raw: string): CandidateProposal | null {
   }
 }
 
-export type ExecRunner = (model: string, prompt: string, timeoutMs: number) => string;
+export type ExecRunner = (
+  model: string,
+  prompt: string,
+  timeoutMs: number,
+  extensions?: string[],
+  signal?: AbortSignal,
+) => string | Promise<string>;
+
+export function resolveExtensionPath(extensionPath: string): string {
+  if (extensionPath === "~") return homedir();
+  if (extensionPath.startsWith("~/") || extensionPath.startsWith("~\\")) {
+    return join(homedir(), extensionPath.slice(2));
+  }
+  return extensionPath;
+}
 
 /**
- * Default exec runner using headless `pi -p --model <model> <prompt>`
+ * Builds headless `pi -p` arguments. Extension discovery stays disabled;
+ * configured provider extensions are loaded explicitly (e.g. mcrouter).
  */
-export const defaultPiExecRunner: ExecRunner = (model: string, prompt: string, timeoutMs: number): string => {
-  return execFileSync(
-    "pi",
-    ["-p", "--model", model, "--no-extensions", prompt],
-    {
-      encoding: "utf8",
-      timeout: timeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
-    }
-  );
+export function buildHeadlessPiArgs(
+  model: string,
+  prompt: string,
+  extensions: string[] = [],
+): string[] {
+  const args = ["-p", "--model", model, "--no-extensions", "--no-session"];
+  for (const extensionPath of extensions) {
+    if (!extensionPath || !extensionPath.trim()) continue;
+    args.push("--extension", resolveExtensionPath(extensionPath));
+  }
+  args.push(prompt);
+  return args;
+}
+
+export function runHeadlessPi(
+  bin: string,
+  args: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      args,
+      {
+        encoding: "utf8",
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        signal,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const detail = stderr?.trim() ? `: ${stderr.trim().slice(0, 500)}` : "";
+          reject(new Error(`Headless pi invocation failed (${err.message})${detail}`));
+          return;
+        }
+        resolve(stdout);
+      }
+    );
+  });
+}
+
+/**
+ * Default async exec runner using headless `pi -p --model <model> <prompt>`.
+ * Async execution keeps the watcher event loop free for heartbeat and timeout handling.
+ */
+export const defaultPiExecRunner: ExecRunner = (
+  model: string,
+  prompt: string,
+  timeoutMs: number,
+  extensions: string[] = [],
+  signal?: AbortSignal,
+): Promise<string> => {
+  return runHeadlessPi("pi", buildHeadlessPiArgs(model, prompt, extensions), timeoutMs, signal);
 };
 
 export class HeadlessPiSynthesizer implements ProposalSynthesizer {
@@ -121,6 +182,8 @@ export class HeadlessPiSynthesizer implements ProposalSynthesizer {
       return null;
     }
 
+    const rawSignal = context?.signal;
+    const signal = rawSignal instanceof AbortSignal ? rawSignal : undefined;
     const prompt = buildSynthesisPrompt(cluster, context);
     const candidateModels = [this.config.primary, ...(this.config.fallbacks ?? [])];
     const configuredTimeoutMs = Math.max(1, (this.config.timeout_seconds ?? 90) * 1000);
@@ -129,10 +192,12 @@ export class HeadlessPiSynthesizer implements ProposalSynthesizer {
 
     for (const model of candidateModels) {
       for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
+        if (signal?.aborted) return null;
         let rawOutput: string;
         try {
-          rawOutput = this.execRunner(model, prompt, timeoutMs);
+          rawOutput = await this.execRunner(model, prompt, timeoutMs, this.config.extensions, signal);
         } catch {
+          if (signal?.aborted) return null;
           continue;
         }
         this.lastTokensUsed += Math.ceil((prompt.length + rawOutput.length) / 4);

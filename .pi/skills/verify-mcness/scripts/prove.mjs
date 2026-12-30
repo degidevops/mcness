@@ -173,8 +173,8 @@ try {
   const lockAbsent = !existsSync(join(t, "evolution", "builder", "watch.lock"));
   const watchTestOut = runTestFiles(["evolution/builder/test/watch.test.ts"]);
   check(
-    lockAbsent && watchTestOut.includes("pass 8") && watchTestOut.includes("fail 0"),
-    "Feature 3: Watcher single-shot exited cleanly with lock released in isolated cwd; 8/8 unit tests pass",
+    lockAbsent && watchTestOut.includes("pass 11") && watchTestOut.includes("fail 0"),
+    "Feature 3: Watcher single-shot exited cleanly with lock released in isolated cwd; 11/11 unit tests pass",
     `Feature 3: Watcher check failed (lockAbsent=${lockAbsent})`,
   );
 } catch (e) {
