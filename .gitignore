@@ -16,3 +16,6 @@ evolution/reports/cycle-state.json
 evolution/reports/cluster-attempts.json
 evolution/reports/cycle-log.jsonl
 evolution/reports/utility-registry.json
+
+# Dependensi npm
+node_modules/

@@ -1,0 +1,24 @@
+{
+  "name": "mcness",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Durable harness-agnostic self-evolution engine for coding agents",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "mcness": "./evolution/engine/cli.ts"
+  },
+  "scripts": {
+    "test": "node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/ evolution/engine/test/",
+    "bench": "node evolution/builder/run-bench.ts",
+    "reflect": "node evolution/builder/reflect.ts",
+    "doctor": "node evolution/engine/cli.ts doctor"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0"
+  }
+}
