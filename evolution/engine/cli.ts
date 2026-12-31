@@ -7,6 +7,7 @@ import { enginePaths, type EnginePaths } from "./storage.ts";
 import { daemonRunning, readPidFile, runDaemon, summarizeDaemon } from "./daemon.ts";
 import { collectState, startEngineDashboard } from "./dashboard.ts";
 import { writeSpoolRequest } from "./spool.ts";
+import { openEngineViewer } from "./storage.ts";
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -22,6 +23,9 @@ Commands:
   stop                     Stop background daemon + dashboard
   status                   Show daemon and dashboard status (exit 1 if not running)
   export                   Print engine state as JSON (read-only)
+  approvals                List pending approvals (read-only)
+  approve <id> [--decision S]  Queue approval for an id
+  reject <id> [--decision S]   Queue rejection for an id
   dashboard [--port N]     Run the dashboard in the foreground
   doctor                   Check engine environment
   help                     Show this help
@@ -239,6 +243,48 @@ function cmdStatus(_flags: Map<string, string | true>): number {
   return daemon.alive && dashAlive ? 0 : 1;
 }
 
+async function cmdApprovals(flags: Map<string, string | true>): Promise<number> {
+  assertKnownFlags(flags, []);
+  const p = paths();
+  if (!existsSync(p.dbPath)) {
+    process.stdout.write("[]\n");
+    return 0;
+  }
+  const viewer = await openEngineViewer(p);
+  try {
+    const rows = await viewer.db.all<{
+      id: string;
+      kind: string;
+      status: string;
+      payload: string;
+      created_at: string;
+    }>(
+      "SELECT id, kind, status, payload, created_at FROM mcness_approvals WHERE status = 'pending' ORDER BY created_at",
+    );
+    process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
+    return 0;
+  } finally {
+    await viewer.close();
+  }
+}
+
+function cmdDecision(
+  action: "approve" | "reject",
+  approvalId: string,
+  flags: Map<string, string | true>,
+): number {
+  assertKnownFlags(flags, ["decision"]);
+  const rawDecision = flags.get("decision");
+  if (rawDecision === true) throw new Error("--decision requires a value");
+  const p = paths();
+  writeSpoolRequest(p.controlDir, action, {
+    approvalId,
+    decision: typeof rawDecision === "string" ? rawDecision : undefined,
+  });
+  process.stdout.write(JSON.stringify({ queued: true, action, approvalId }) + "\n");
+  return 0;
+}
+
 function cmdDoctor(_flags: Map<string, string | true>): Promise<number> {
   const p = paths();
   const nodeMajor = Number(process.versions.node.split(".")[0]);
@@ -259,6 +305,26 @@ export async function main(argv: string[]): Promise<number> {
   if (!command || command === "help" || command === "--help" || command === "-h") {
     process.stdout.write(HELP);
     return 0;
+  }
+  if (command === "approve" || command === "reject") {
+    const approvalId = rest[0];
+    if (!approvalId || approvalId.startsWith("--")) {
+      process.stderr.write(`usage: mcness ${command} <id> [--decision S]\n`);
+      return 2;
+    }
+    let flags: Map<string, string | true>;
+    try {
+      flags = parseFlags(rest.slice(1));
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+    try {
+      return cmdDecision(command, approvalId, flags);
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
   }
   let flags: Map<string, string | true>;
   try {
@@ -283,6 +349,8 @@ export async function main(argv: string[]): Promise<number> {
         assertKnownFlags(flags, []);
         process.stdout.write(JSON.stringify(await collectState(paths()), null, 2) + "\n");
         return 0;
+      case "approvals":
+        return await cmdApprovals(flags);
       case "doctor":
         return await cmdDoctor(flags);
       default:

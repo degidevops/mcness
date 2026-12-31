@@ -16,6 +16,7 @@ export interface ProposalJson {
   description: string;
   changes: ProposalChangeJson[];
   explanation: string;
+  owner_approval_id?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +41,7 @@ export function proposalToJson(proposal: CandidateProposal): ProposalJson {
       ...(change.diff !== undefined ? { diff: change.diff } : {}),
     })),
     explanation: proposal.explanation,
+    ...(proposal.owner_approval_id ? { owner_approval_id: proposal.owner_approval_id } : {}),
   };
 }
 
@@ -61,6 +63,7 @@ export function proposalFromJson(value: unknown): CandidateProposal | undefined 
       ...(typeof raw.diff === "string" ? { diff: raw.diff } : {}),
     });
   }
+  if (value.owner_approval_id !== undefined && typeof value.owner_approval_id !== "string") return undefined;
   return {
     id: value.id,
     target_layer: "L3",
@@ -69,6 +72,7 @@ export function proposalFromJson(value: unknown): CandidateProposal | undefined 
     description: value.description,
     changes,
     explanation: value.explanation,
+    ...(typeof value.owner_approval_id === "string" ? { owner_approval_id: value.owner_approval_id } : {}),
   };
 }
 

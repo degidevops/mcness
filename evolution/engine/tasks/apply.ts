@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { defineTask, type JsonObject, type TaskRuntime } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import { applyPatchCommit } from "../../builder/enforce/apply.ts";
 import type { GateDecision } from "../../builder/enforce/gate.ts";
 import {
@@ -15,6 +16,7 @@ import {
 } from "../../builder/enforce/publish.ts";
 import { PublishStateDoc, readPublishState, toJsonValue, type PublishStateEntryValue } from "../docs.ts";
 import { proposalFromJson } from "../proposal-json.ts";
+import { envelopeCandidatePath, parseEnvelopeApprovalPayload } from "../envelope.ts";
 
 export interface GateDecisionJson extends JsonObject {
   passed: boolean;
@@ -44,6 +46,7 @@ export interface ApplyTaskDeps {
   root?: string;
   runner?: CommandRunner;
   retryDelayMs?: number;
+  db?: SqliteDatabase;
 }
 
 export interface ApplyTaskInput extends JsonObject {
@@ -131,6 +134,32 @@ export function createApplyTask(deps: ApplyTaskDeps = {}) {
             reasons: ["Invalid gate decision payload"],
           });
           return;
+        }
+        if (envelopeCandidatePath(proposal)) {
+          const approvalId = proposal.owner_approval_id;
+          const row =
+            approvalId && deps.db
+              ? await deps.db.get<{ status: string; payload: string }>(
+                  "SELECT status, payload FROM mcness_approvals WHERE id = ? AND kind = 'envelope'",
+                  approvalId,
+                )
+              : undefined;
+          const parsed = row ? parseEnvelopeApprovalPayload(row.payload) : null;
+          const approved =
+            row !== undefined &&
+            (row.status === "approved" || row.status === "applied") &&
+            parsed !== null &&
+            parsed.candidate.id === proposal.id &&
+            parsed.candidate.owner_approval_id === approvalId &&
+            JSON.stringify(parsed.candidate.changes) === JSON.stringify(proposal.changes);
+          if (!approved) {
+            await commitResult(runtime, context, {
+              applied: false,
+              patch_id: proposal.id,
+              reasons: ["Envelope change requires an approved owner approval record"],
+            });
+            return;
+          }
         }
         const root = task.input.root ?? deps.root ?? process.cwd();
         const baseBranch = task.input.baseBranch ?? "main";

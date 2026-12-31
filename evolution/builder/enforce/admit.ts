@@ -108,6 +108,10 @@ export function validateCandidatePolicy(candidate: CandidateProposal): string[] 
   if (candidate.target_layer === "L1") {
     reasons.push("Agent/builder is constitutionally forbidden from mutating Layer 1 (L1 is owner-only)");
   }
+  const ownerApprovalId =
+    typeof candidate.owner_approval_id === "string" && candidate.owner_approval_id.trim().length > 0
+      ? candidate.owner_approval_id.trim()
+      : null;
   for (const ch of candidate.changes) {
     const safePath = normalizeSafeRelativePath(ch?.path);
     if (!safePath) {
@@ -117,8 +121,14 @@ export function validateCandidatePolicy(candidate: CandidateProposal): string[] 
     if (safePath.split("/").includes(".git")) {
       reasons.push(`Direct modification of git metadata is forbidden: ${safePath}`);
     }
-    if (safePath.startsWith("evolution/constitution/") || safePath.startsWith("evolution/builder/enforce/")) {
+    const ownerApprovedCaps = safePath === "evolution/constitution/caps.yaml" && ownerApprovalId !== null;
+    if (safePath.startsWith("evolution/builder/enforce/")) {
       reasons.push(`Direct modification of constitutional/enforcement file is forbidden: ${safePath}`);
+    } else if (safePath.startsWith("evolution/constitution/") && !ownerApprovedCaps) {
+      reasons.push(`Direct modification of constitutional/enforcement file is forbidden: ${safePath}`);
+    }
+    if (safePath === "evolution/routing.json" && ownerApprovalId === null) {
+      reasons.push("Routing changes require an owner approval id");
     }
     if (safePath.startsWith("evolution/bench/") && ch.action !== "create") {
       reasons.push(`Layer 2 (bench) is add-only: modification or deletion forbidden on ${safePath}`);

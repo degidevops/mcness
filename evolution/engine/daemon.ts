@@ -143,7 +143,7 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
     const admitTask = createAdmitTask({ root });
     const gateTask = createGateTask({ root });
     const smokeTask = createSmokeTask();
-    const applyTask = createApplyTask({ root });
+    const applyTask = createApplyTask({ root, db: engine.db });
     const publishTask = createPublishTask({ root });
     const deployTask = createDeployTask({ root });
     const pruneTask = createPruneTask({ root });
@@ -176,6 +176,9 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
       token,
       onStop: requestStop,
       once: options.once,
+      root,
+      applyTask,
+      publishTask,
     });
     const registry = createRegistry();
     registry.install(
