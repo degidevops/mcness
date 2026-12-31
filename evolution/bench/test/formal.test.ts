@@ -4,7 +4,7 @@ import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-test("TLA+ formal verification: TLC checks McnessLifecycle model and proves 4 named invariants", (t) => {
+test("TLA+ formal verification: TLC checks durable McnessLifecycle model and proves 6 named invariants", (t) => {
   const root = process.cwd();
   const tlaPath = join(root, "evolution/constitution/formal/McnessLifecycle.tla");
   const cfgPath = join(root, "evolution/constitution/formal/McnessLifecycle.cfg");
@@ -28,6 +28,16 @@ test("TLA+ formal verification: TLC checks McnessLifecycle model and proves 4 na
   );
 
   assert.match(output, /Model checking completed\. No error has been found\./);
+  for (const invariant of [
+    "TypeOK",
+    "L1NonTampering",
+    "BoundedCaps",
+    "ApprovalGate",
+    "NoDuplicateSideEffects",
+    "CrashResumeConsistent",
+  ]) {
+    assert.match(execSync(`grep -c '^INVARIANT ${invariant}$' "${cfgPath}"`, { encoding: "utf-8" }), /^1\n?$/);
+  }
   assert.doesNotMatch(output, /Invariant .* is violated/);
   assert.doesNotMatch(output, /Deadlock reached/);
 });

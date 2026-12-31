@@ -16,9 +16,10 @@ This glossary defines standard terminology across the **mcness** project to main
 
 - **Owner**: The human developer using the coding harness. The ultimate authority over L1 constitution and merge approvals.
 - **Work-Session Agent**: The interactive agent assisting the owner inside a live terminal coding session. It operates *in-band* and is strictly prohibited from applying patches to its own running harness (*maker ≠ reviewer*).
-- **Builder**: An out-of-band automated daemon/process running in an isolated execution tree. It clusters past failure signals, queries an LLM for synthesis, runs benchmark gates, and commits verified patches.
-- **Out-of-Band Reflector (`reflect.ts`)**: A process that scans Pi session transcripts under `~/.pi/agent/sessions/` outside the active session, emits anomaly signals to the ledger, and tracks pending assistant turns.
-- **Watcher Daemon (`watch.ts`)**: A lightweight background process that runs the reflector, evaluates pending-turn triggers (idle 15m, turns 20, fallback 6h), enforces the anti-storm gap, and triggers the Builder pipeline.
+- **Builder**: An out-of-band automated durable engine running in an isolated execution tree. It clusters past failure signals, queries an LLM for synthesis, runs benchmark gates, and commits verified patches.
+- **Out-of-Band Reflector (`evolution/builder/reflect-core.ts`, `evolution/engine/tasks/reflect.ts`)**: A task that scans Pi session transcripts under `~/.pi/agent/sessions/` outside the active session, emits anomaly signals to the ledger, and tracks pending assistant turns in SQLite.
+- **Durable Engine (`evolution/engine/`)**: The single-writer daemon built on `@earendil-works/pi-durable` + SQLite. It runs durable tasks for ingest, control spool, trigger, reflect, cluster, and the evolution cycle.
+- **Trigger Task (`evolution/engine/tasks/trigger.ts`)**: Durable poll task that evaluates pending-turn triggers (idle 15m, turns 20, fallback 6h, backlog), enforces the anti-storm gap from `caps.yaml`, and starts the reflect → cluster → cycle chain.
 
 ---
 
@@ -27,7 +28,9 @@ This glossary defines standard terminology across the **mcness** project to main
 - **Global Ledger (`~/.mcness/signals.jsonl`)**: An append-only JSON-lines file recording runtime signals from all coding sessions across any directory on the host.
 - **Signal**: An individual recorded observation of agent execution friction. Includes `tool_error`, `user_correction`, `failed_check`, `rework`; legacy `checkpoint` entries remain accepted for backward compatibility.
 - **Signature**: A deterministic 8-character hash derived from the failure class and normalized command/tool arguments (e.g., `tool_error:bash:a1b2c3d4`).
-- **Cluster**: An aggregation of signals sharing the exact same signature occurring $\ge 2$ times, qualifying as a candidate for evolutionary intervention.
+- **Cluster**: An aggregation of signals sharing the exact same signature occurring ≥ 2 times, qualifying as a candidate for evolutionary intervention.
+- **Engine SQLite (`~/.mcness/engine.sqlite`)**: Sole durable state store and single-writer database for cursors, task checkpoints, clusters, attempts, publish state, approvals, and operational config.
+- **Control Spool (`~/.mcness/control/*.json`)**: Atomic JSON request files (`{id, action, payload, ts}`) written by the CLI or dashboard for the daemon to consume (`approve`, `reject`, `stop`).
 - **Central Git Repo (`mcness`)**: The primary repository where all generated skills, extensions, and rules are developed, tested against benchmarks, and tracked with git commits.
 - **Active Deployment (`~/.pi/agent/`)**: The live global directory where pi loads skills (`~/.pi/agent/skills/`) and extensions (`~/.pi/agent/extensions/`). Artefacts from `mcness` are synchronized here after passing gates.
 
@@ -40,5 +43,7 @@ This glossary defines standard terminology across the **mcness** project to main
 - **Evaluation Gate (Fitness Gate)**: The deterministic test runner verifying that all benchmark tasks in `suite/`, `replay/`, and `holdout/` pass without regression.
 - **Smoke Test**: An automated execution test running a candidate extension in a sandboxed temporary directory via `pi -p` to verify runtime initialization without crash.
 - **Pruning**: The automated post-deployment lifecycle phase where skills or extensions that remain unused or fail to reduce their trigger failure frequency are decommissioned.
-- **Anti-Storm Gap**: A mandatory wall-clock quiet period (minimum 10 minutes) enforced between consecutive evolution cycles to prevent runaway iterations.
-- **Watchdog Cap**: A high ceiling threshold (e.g., 500k tokens or 15 minutes wall-clock) used strictly to terminate hung or infinite loops without preemptively truncating legitimate code generation.
+- **Envelope**: Git-tracked configuration files that bound cost and rate (`evolution/constitution/caps.yaml`, `evolution/routing.json`). Envelope-increasing changes require owner approval; safe-direction changes proceed autonomously.
+- **Approval**: A pending row in SQLite created for an envelope-increasing change. `mcness approve`/`reject` and dashboard buttons write the same control spool payload; reject leaves envelope files unchanged.
+- **Anti-Storm Gap**: A mandatory wall-clock quiet period (`caps.yaml` `min_gap_minutes`, currently 2 minutes) enforced by the trigger task between consecutive evolution cycles to prevent runaway iterations.
+- **Watchdog Cap**: A high ceiling threshold (e.g., 500k tokens or 120 minutes wall-clock) used strictly to terminate hung or infinite loops without preemptively truncating legitimate code generation.

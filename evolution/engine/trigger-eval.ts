@@ -1,23 +1,6 @@
-/**
- * Watcher core logic (L3, out-of-band trigger).
- * Pure trigger evaluation and pidfile lock helpers; no daemon side effects here.
- *
- * Trigger model: the out-of-band reflector scans Pi session transcripts and
- * tracks pending assistant turns per session. A cycle is due when pending
- * turns reach the turn threshold, an active session goes idle past the idle
- * window, or the fallback interval elapses after activity — all gated by the
- * anti-storm min-gap. Caps remain the hard stop (admit.ts).
- */
-
-import { existsSync, readFileSync, unlinkSync, openSync, writeSync, closeSync } from "node:fs";
 import { DEFAULTS } from "../ledger/core.ts";
 
 export const DEFAULT_MIN_GAP_MINUTES = 10;
-
-export interface WatchState {
-  lastCycleTs: string | null;
-  deferredCount?: number;
-}
 
 export interface SessionTriggerState {
   pendingTurns?: number;
@@ -87,51 +70,4 @@ export function evaluateTriggers(
 export function summarizeTriggerReasons(reasons: string[], max = 5): string {
   if (reasons.length <= max) return reasons.join(", ");
   return `${reasons.slice(0, max).join(", ")} (+${reasons.length - max} more)`;
-}
-
-export function acquireLock(
-  lockPath: string,
-  pid: number = process.pid,
-  killImpl: (pid: number, sig: number) => unknown = process.kill.bind(process),
-): boolean {
-  if (existsSync(lockPath)) {
-    try {
-      const oldPid = parseInt(readFileSync(lockPath).toString().trim(), 10);
-      if (Number.isFinite(oldPid)) {
-        try {
-          killImpl(oldPid, 0);
-          return false;
-        } catch {
-          /* holder dead → steal */
-        }
-      }
-    } catch {
-      /* unreadable → steal */
-    }
-  }
-  try {
-    unlinkSync(lockPath);
-  } catch {
-    /* nothing to remove */
-  }
-  try {
-    const fd = openSync(lockPath, "wx");
-    writeSync(fd, Buffer.from(String(pid)));
-    closeSync(fd);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function releaseLock(lockPath: string, pid: number = process.pid): boolean {
-  try {
-    if (!existsSync(lockPath)) return false;
-    const owner = parseInt(readFileSync(lockPath).toString().trim(), 10);
-    if (owner !== pid) return false;
-    unlinkSync(lockPath);
-    return true;
-  } catch {
-    return false;
-  }
 }

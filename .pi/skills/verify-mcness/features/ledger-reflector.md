@@ -10,7 +10,7 @@ Scans Pi session transcripts under `~/.pi/agent/sessions/` (or `MCNESS_SESSIONS_
 - **Append-only writer**: `appendSignalsToLedger` creates the ledger parent and appends JSONL synchronously; ledger write errors throw, while reflector state-save errors are swallowed.
 
 ## How to Get to It
-Automatic via the watcher daemon or manual one-shot:
+Automatic via the durable engine reflect task or manual one-shot:
 
 ```bash
 node evolution/builder/reflect.ts

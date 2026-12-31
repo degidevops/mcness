@@ -3,7 +3,7 @@
 ## What it does
 Connects mcness end-to-end to `pi-swarm-suite` and `dstack`:
 - **Swarm-aware signal ingestion**: reads real pi-swarm-suite worker env (`PI_SWARM_MATE`, `PI_SWARM_TEAM_DIR`, `PI_SWARM_TASK_ID`) and infers `{agent, team, taskId, worktree}` from worker session layout `.pi/swarm/teams/<team>/sessions/<taskId>` plus session-header `cwd` (`.pi/swarm/worktrees/<mate>`). The reflector scans both global sessions and project swarm team sessions, writing `swarm` metadata onto ledger entries.
-- **3-agent proposal synthesis**: `run-cycle.ts` defaults to `SwarmProposalSynthesizer` (`Researcher` → `Planner` → `Reviewer`) wired to a production `pi -p --model ... --no-extensions --no-session` runner (`MCNESS_PI_BIN` / `PI_SWARM_PI_BIN` override) that explicitly loads provider extensions configured in `evolution/constitution/models.json` (`extensions`, e.g. `~/.pi/agent/extensions/mcrouter/index.ts`), with automatic fallback to `HeadlessPiSynthesizer`.
+- **3-agent proposal synthesis**: durable propose (`evolution/engine/tasks/propose.ts`) runs three direct `pi-ai` role calls (`Researcher` → `Planner` → `Reviewer`) through `ModelRouter`; `SwarmProposalSynthesizer` remains available as a builder library with `HeadlessPiSynthesizer` fallback.
 - **Worktree-isolated gate**: candidate patches are always benchmarked inside an ephemeral git worktree (`mcness-wt-*`) on branch `mcness-gate-*`, then removed; zero workspace residue.
 - **Strict swarm agent validation & deployment**: agent proposals must be `.md` with YAML frontmatter (`name`, `description`, optional `tier: lead|worker|cheap`) and a non-empty prompt body, matching pi-swarm-suite's `.pi/agents` format. Approved agents deploy to `~/.pi/agent/agents/`.
 - **dstack mirror + sync**: deployed skills/extensions/agents are mirrored into the dstack repo (including deletions) and `scripts/sync.sh --harness pi` runs with `PI_AGENT_DIR=<piAgentRoot>`.
@@ -17,9 +17,9 @@ Connects mcness end-to-end to `pi-swarm-suite` and `dstack`:
 ## Source Entry Points
 - `evolution/ledger/core.ts:56`: `readSwarmContext()`; `:75`: `inferSwarmContextFromSession()`.
 - `evolution/builder/reflect.ts:140`: swarm context inference/propagation; `:199`: swarm team sessions root scan.
-- `evolution/builder/watch.ts`: fs-watch on global sessions and `<root>/.pi/swarm/teams`.
+- `evolution/engine/tasks/reflect.ts`: scans global sessions and `<root>/.pi/swarm/teams`.
 - `evolution/builder/strategy/propose-swarm.ts`: `createDefaultSwarmAgentRunner()`; `createDefaultSwarmSynthesizer()`; `SwarmProposalSynthesizer` (async runner with abort signal propagation).
-- `evolution/builder/run-cycle.ts`: production swarm synthesizer default; async `synthesize(cluster, { root, signal })` with timeout/abort, heartbeat, evidence prefilter, retry backoff, and `skipped_count`.
+- `evolution/engine/tasks/propose.ts` + `tasks/cycle.ts`: durable synthesis and cycle chain; evidence prefilter, retry backoff, and heartbeat live in SQLite.
 - `evolution/builder/enforce/worktree-gate.ts:25`: `evaluateInIsolatedWorktree()`.
 - `evolution/builder/enforce/validate-artifact.ts:89`: `validateSwarmAgentContent()`; `:127`: `validateProposalArtifacts()`.
 - `evolution/builder/enforce/deploy.ts:106`: `deployCandidate()`; agent deployment `:216-223`; dstack mirror/sync `:252-291`.
@@ -47,4 +47,4 @@ test "$AFTER_BR" -eq "$BEFORE_BR"
 
 Expected output:
 - All tests pass (`fail 0`): swarm env/session ingestion, 3-agent pipeline + fallback, production runner role order, strict agent spec validation, dstack create/mirror/delete + `PI_AGENT_DIR` sync env, zero worktree/branch residue.
-- `run-cycle.ts` uses `createDefaultSwarmSynthesizer()` in production (non-dry-run), passes an abort signal per cluster, and demonstrates `HeadlessPiSynthesizer` fallback on swarm failure.
+- Durable propose tests mock direct `pi-ai` calls; builder swarm tests verify the 3-agent synthesizer contract and `HeadlessPiSynthesizer` fallback.

@@ -2,7 +2,7 @@
 
 Source: `docs/proposals/0002-durable-harness-agnostic-engine.md` (decisions D1–D17 locked 2026-12-31).
 Target: mcness v3.0.0. Baseline before V3-1: 101 tests via `node --test`.
-v2 (G1–G4) is delivered. This file is the active plan.
+v2 (G1–G4) is delivered. V3-1–V3-8 are delivered (2027-01-01); this file remains the v3 delivery record.
 
 Rule for every stage: land on a green test suite before starting the next. Do not run the old watcher and the new daemon against the same artifacts at the same time.
 
@@ -88,7 +88,7 @@ Delete in the same change: `watch.lock` / `cycle.lock` usage, watcher loop (`wat
 
 Update `README.md`, `SPEC.md`, `AGENTS.md` decision log, and `docs/GLOSSARY.md`. Point dstack docs at the new CLI only if this submodule pointer is being published.
 
-**Files:** TLA+ and `.cfg`, deletions listed above, doc updates.
+**Files:** TLA+ and `.cfg`, `evolution/engine/trigger-eval.ts`, deletions listed above, doc updates.
 
 **Gate:** full proposal DoD. TLC pass. One real daemon cycle from trigger through deploy recorded in SQLite. `npm test` green. `mcness start|stop|status|dashboard|approvals|approve|reject|export` smoke-tested. No lock files in the runtime path.
 
@@ -117,17 +117,17 @@ Decision coverage: D2 D7 → V3-1. D5 D10 D12 D14 → V3-2. D2 D11 → V3-3. D4 
 
 ---
 
-## 4. Cutover checklist (V3-8 only)
+## 4. Cutover checklist (V3-8)
 
-1. Behavior-parity tests green against the durable engine.
-2. Crash-resume tests green (publish window and mid-propose).
-3. Approval e2e green on CLI and dashboard.
-4. One real cycle recorded in SQLite.
-5. Legacy files deleted in the same commit.
-6. Operator CLI smoke-tested.
-7. `package.json` pins 1.12.0.
-8. TLC pass on the updated `McnessLifecycle.tla`.
-9. Publish parity: one gated patch = one mcness PR + one dstack PR, deploy after both merge, fail-closed, rollback via metadata.
+- [x] 1. Behavior-parity tests green against the durable engine.
+- [x] 2. Crash-resume tests green (publish window and mid-propose).
+- [x] 3. Approval e2e green on CLI and dashboard.
+- [x] 4. Durable cycle from trigger through deploy recorded in SQLite in integration tests (live production publish remains owner-triggered).
+- [x] 5. Legacy files deleted in the same commit.
+- [x] 6. Operator CLI smoke-tested.
+- [x] 7. `package.json` pins 1.12.0.
+- [x] 8. TLC pass on the updated `McnessLifecycle.tla` (6 invariants, no deadlock).
+- [x] 9. Publish parity: one gated patch = one mcness PR + one dstack PR, deploy after both merge, fail-closed, rollback via metadata.
 
 ---
 

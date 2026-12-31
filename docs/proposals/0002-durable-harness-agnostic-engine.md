@@ -3,7 +3,7 @@
 - **Author**: mcness Core Team (grill session with Owner @degidevops)
 - **Created**: 2026-12-30
 - **Re-grilled**: 2026-12-31 — decisions locked against repo + pi-durable 1.12.0
-- **Status**: Proposed — decisions locked, implementation not started
+- **Status**: Delivered — v3.0.0 durable engine cutover complete (V3-1…V3-8)
 - **Target**: mcness v3.0.0
 - **Supersedes**: parts of `PROPOSAL-001` and `ADR-001` (orchestration, reasoning runtime, state storage, caps governance)
 
@@ -22,7 +22,7 @@ this scope is **pi CLI**. Pi Roam and other harnesses are deliberately deferred,
 so adding them does not require reworking the core.
 
 The repo has no `package.json` today; this proposal introduces one with exact-pinned dependencies and
-`node --test` scripts. The current suite baseline is 101 passing tests.
+`node --test` scripts. The pre-v3 suite baseline was 101 passing tests; the delivered durable engine has 145 passing tests.
 
 ---
 

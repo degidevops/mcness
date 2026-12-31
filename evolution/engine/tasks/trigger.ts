@@ -1,7 +1,7 @@
 import { defineTask, type JsonObject, type TaskId, type TaskOutcome, type TaskRuntime } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
-import { evaluateTriggers, type SessionTriggerState } from "../../builder/watch-core.ts";
+import { evaluateTriggers, type SessionTriggerState } from "../trigger-eval.ts";
 import { loadCaps } from "../../builder/enforce/admit.ts";
 import { ingestLedger } from "../ingest.ts";
 import {
