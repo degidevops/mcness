@@ -1,5 +1,4 @@
 # AGENTS.md — project rules for agents working in mcness
-
 You are an agent editing the **mcness** project (self-evolving harness for pi coding agents). Goal of the project: a harness that evolves its own environment, prompts, and extensions (never model weights) under a locked constitution, while staying completely comprehensible to the model.
 ## Commands
 - `node --version` (Node 22+ required) · `npm test` or `node --test`
@@ -57,3 +56,4 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - 2026-12-30 — **Apply-mode synthesis fix + quality gate + mcrouter extension delivery**: prompt/Researcher read `sample_details`; failed cycles preserve deferred backlog; `strategy/quality.ts` enforces evidence grounding and rejects ungrounded/boilerplate proposals; headless workers load configured provider extensions explicitly (`models.json` `extensions`, `--no-session`); 94 tests passing. Source: live apply test.
 - 2026-12-30 — **Backlog resilience delivered**: evidence prefilter + prioritization, per-signature retry backoff with evidence-hash retry, abortable async per-cluster synthesis with timeout and live heartbeat/logs, `skipped_count`; 97 tests passing. Source: stuck-cycle diagnosis (m04573).
 - 2026-12-30 — **Owner-authorized caps relaxation**: `caps.yaml` wall 30→120m, candidates 100→500, min-gap 10→2m; `watch.ts` reads min-gap from caps; 98 tests passing. Source: owner instruction (m04778).
+- 2026-12-31 — **PR publish automation delivered**: `enforce/publish.ts` publishes each gated patch as one `mcness` PR (`evolve/<patch-id>`, apply + metadata commits) then one `dstack` PR (mirror artifacts + `apps/mcness` gitlink), merge `--rebase --delete-branch`, fail-closed with one network retry, watcher stops on fatal; deploy only after both merged; rollback resolves rebased patch commit by metadata; 101 tests passing. Source: owner approval (m04950–m04951).

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { applyPatchCommit } from "../enforce/apply.ts";
+import { executeRollback } from "../enforce/rollback.ts";
 import type { CandidateProposal } from "../strategy/propose.ts";
 
 function initRepo(): { root: string; head: string } {
@@ -44,4 +45,36 @@ test("applyPatchCommit: rolls back files and commit when LKG registry is corrupt
   const currentHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf-8" }).trim();
   assert.equal(currentHead, head, "failed apply must not leave an orphan commit");
   assert.equal(readFileSync(join(root, "AGENTS.md"), "utf-8"), "# Agents\noriginal\n");
+});
+
+test("executeRollback: resolves patch commit by metadata after rebase rewrites its SHA", () => {
+  const { root } = initRepo();
+  const candidate: CandidateProposal = {
+    id: "cand-rollback-rebased",
+    target_layer: "L3",
+    trigger_signature: "sig",
+    title: "Patch later reverted",
+    description: "Should be revertable after SHA rewrite",
+    changes: [{ path: "AGENTS.md", action: "modify", content: "# Agents\nchanged\n" }],
+    explanation: "rollback fallback test",
+  };
+  const applied = applyPatchCommit(
+    candidate,
+    { passed: true, reasons: [], before_score: 1, after_score: 1 },
+    root
+  );
+  assert.equal(applied.success, true, applied.error);
+
+  execFileSync("git", ["commit", "--amend", "--no-edit", "-q"], {
+    cwd: root,
+    env: { ...process.env, GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" },
+  });
+  const rewrittenHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf-8" }).trim();
+  assert.notEqual(rewrittenHead, applied.commitHash, "amend must rewrite the recorded commit SHA");
+
+  const result = executeRollback("rebase rewrote patch SHA", root);
+  assert.equal(result.rolled_back, true, result.reason);
+  assert.equal(result.reverted_patch_id, candidate.id);
+  assert.equal(readFileSync(join(root, "AGENTS.md"), "utf-8"), "# Agents\noriginal\n");
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "evolution/reports/last-known-good.json"), "utf-8")), []);
 });

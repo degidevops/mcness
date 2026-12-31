@@ -88,11 +88,12 @@ function saveState(state: WatchState): void {
   }
 }
 
-async function runCycle(state: WatchState): Promise<void> {
+async function runCycle(state: WatchState): Promise<boolean> {
   if (!acquireLock(CYCLE_LOCK)) {
     log("cycle already running elsewhere (cycle.lock held) — skipping");
-    return;
+    return false;
   }
+  let fatal = false;
   try {
     log(`evolution cycle starting (${DRY_RUN ? "dry-run" : "apply mode"}, min-gap ${Math.round(MIN_GAP_MS / 60000)}m)`);
     const { runEvolutionCycle } = await import("./run-cycle.ts");
@@ -110,6 +111,10 @@ async function runCycle(state: WatchState): Promise<void> {
     if (!liveLogged) {
       for (const n of report.notes) log(`  · ${n}`);
     }
+    if (report.fatal) {
+      fatal = true;
+      log("cycle reported fatal fail-closed error");
+    }
   } catch (err) {
     log(`cycle FAILED: ${String(err)}`);
   } finally {
@@ -118,6 +123,7 @@ async function runCycle(state: WatchState): Promise<void> {
     state.lastCycleTs = new Date().toISOString();
     saveState(state);
   }
+  return fatal;
 }
 
 async function main(): Promise<void> {
@@ -158,7 +164,12 @@ async function main(): Promise<void> {
       });
       if (trigger.due) {
         log(`reflection trigger(s): ${summarizeTriggerReasons(trigger.reasons)}`);
-        await runCycle(state);
+        const fatal = await runCycle(state);
+        if (fatal) {
+          log("watcher stopping after fatal publish failure (fail-closed)");
+          releaseLock(WATCH_LOCK);
+          process.exit(1);
+        }
       } else if (IF_DUE) {
         log("no reflection trigger due — no cycle");
       }

@@ -90,6 +90,11 @@ node --test evolution/builder/test/runner.test.ts
 node --test evolution/builder/test/quality.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/propose-swarm.test.ts evolution/builder/test/run-cycle.test.ts
 ```
 
+### Feature 9: PR Publish Automation & Rebase-Safe Rollback
+```bash
+node --test evolution/builder/test/publish.test.ts evolution/builder/test/apply.test.ts
+```
+
 ## 4. Evidence
 Test runs log clean results with 0 failures:
 - Baseline benchmark JSON reports: `pass_rate: 1`, `overall_score: 1`.

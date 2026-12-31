@@ -6,11 +6,11 @@ import type { ProposalSynthesizer } from "./strategy/synthesizer-interface.ts";
 import type { CandidateProposal } from "./strategy/propose.ts";
 import { admitCandidate, loadCaps } from "./enforce/admit.ts";
 import { evaluateInIsolatedWorktree } from "./enforce/worktree-gate.ts";
+import type { GateDecision } from "./enforce/gate.ts";
 import { runBench, type BenchRunSummary } from "./run-bench.ts";
-import { applyPatchCommit } from "./enforce/apply.ts";
 import { executeRollback } from "./enforce/rollback.ts";
 import { pruneArtifacts } from "./enforce/prune.ts";
-import { deployCandidate } from "./enforce/deploy.ts";
+import { publishCandidatePatch, type PublishOptions, type PublishResult } from "./enforce/publish.ts";
 import { writeStateSnapshot, recoverFromCrashIfNeeded } from "./statechart.ts";
 import {
   appendCycleLog,
@@ -29,6 +29,7 @@ const DEFAULT_HEARTBEAT_MS = 30 * 1000;
 
 export interface CycleReport {
   status?: "completed" | "failed";
+  fatal?: boolean;
   timestamp: string;
   clusters_found: number;
   qualifying_clusters: number;
@@ -49,6 +50,8 @@ export interface CycleOptions {
   clusterTimeoutMs?: number;
   heartbeatMs?: number;
   onLog?: (line: string) => void;
+  publishOptions?: PublishOptions;
+  publisher?: (candidate: CandidateProposal, gate: GateDecision, options?: PublishOptions) => PublishResult;
 }
 
 function errorMessage(err: unknown): string {
@@ -81,6 +84,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
   let rollbackOccurred = false;
   let tokensUsedThisCycle = 0;
   let cycleStatus: "completed" | "failed" = "completed";
+  let fatal = false;
 
   const caps = loadCaps(root);
   const history = computeCycleHistoryState(root, startedAt);
@@ -451,16 +455,24 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
         micro_state: "APPLYING",
         current_candidate_id: proposal.id,
       });
-      const applyRes = applyPatchCommit(proposal, gateDecision, root);
-      if (!applyRes.success) {
+      const publishRes = options.publisher
+        ? options.publisher(proposal, gateDecision, options.publishOptions)
+        : publishCandidatePatch(proposal, gateDecision, options.publishOptions);
+      if (!publishRes.success) {
         rejectedCount++;
         setState({
           macro_state: "PROCESSING_QUEUE",
           micro_state: "REJECTED",
           current_candidate_id: proposal.id,
         });
-        recordClusterAttempt(root, cluster.signature, "apply_failed", evidenceTokens);
-        pushNote(`Candidate ${proposal.id} apply failed: ${applyRes.error}`);
+        recordClusterAttempt(root, cluster.signature, "publish_failed", evidenceTokens);
+        pushNote(`Candidate ${proposal.id} PUBLISH failed: ${publishRes.reasons.join("; ")}`);
+        if (publishRes.fatal) {
+          cycleStatus = "failed";
+          fatal = true;
+          pushNote("Publish failed closed; stopping evolution cycle and watcher.");
+          break;
+        }
         continue;
       }
 
@@ -469,27 +481,10 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
         micro_state: "DEPLOYING",
         current_candidate_id: proposal.id,
       });
-      const deployRes = deployCandidate(proposal, undefined, root, true);
-      if (!deployRes.deployed) {
-        const rb = executeRollback(proposal.id, root);
-        rollbackOccurred = true;
-        rejectedCount++;
-        setState({
-          macro_state: "PROCESSING_QUEUE",
-          micro_state: "REJECTED",
-          current_candidate_id: proposal.id,
-        });
-        recordClusterAttempt(root, cluster.signature, "deploy_failed", evidenceTokens);
-        pushNote(
-          `Candidate ${proposal.id} DEPLOY failed (${deployRes.reasons.join("; ")}); rollback ${rb.rolled_back ? "executed" : "failed"}`
-        );
-        continue;
-      }
-
       appliedCount++;
       patchesAppliedThisWeek++;
       pushNote(
-        `Candidate ${proposal.id} successfully APPLIED: commit ${applyRes.commitHash}; DEPLOYED ${deployRes.deployed_artifacts.length} artifact(s)`
+        `Candidate ${proposal.id} successfully APPLIED: commit ${publishRes.merged_commit_hash ?? "unknown"}; PRs ${publishRes.mcness_pr ?? "-"} / ${publishRes.dstack_pr ?? "-"}; DEPLOYED ${publishRes.deployed_artifacts ?? 0} artifact(s)`
       );
       try {
         const pruned = pruneArtifacts({ repoRoot: root });
@@ -546,6 +541,7 @@ export async function runEvolutionCycle(options: CycleOptions = {}): Promise<Cyc
 
   return {
     status: cycleStatus,
+    fatal,
     timestamp: new Date().toISOString(),
     clusters_found: clusters.length,
     qualifying_clusters: qualifying.length,
