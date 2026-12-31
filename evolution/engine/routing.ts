@@ -149,6 +149,12 @@ export function expandRoutingSeed(constitution: ConstitutionModels, mcrouter: Mc
   });
 }
 
+export function loadRoutingConfig(root: string = process.cwd()): RoutingConfig {
+  const path = join(root, "evolution", "routing.json");
+  if (!existsSync(path)) return defaultRoutingConfig();
+  return validateRoutingConfig(JSON.parse(readFileSync(path, "utf8")));
+}
+
 export function writeRoutingSeed(
   root: string,
   options: { mcrouterPath?: string; outPath?: string } = {}
