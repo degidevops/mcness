@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "virtual": {
+    "id": "auto",
+    "primary": "vsllm/deepseek-v4.1-flash-1214",
+    "fallbacks": [
+      "vsllm/claude-opus-5-6",
+      "vsllm/gpt-6.2-sol",
+      "nvidia/z-ai/glm-5.3-flash",
+      "nvidia/qwen/qwen4-35b-a3b"
+    ]
+  },
+  "timeout_seconds": 180,
+  "max_retries": 2,
+  "cooldown": {
+    "initial_seconds": 30,
+    "max_seconds": 1800,
+    "backoff_factor": 2
+  },
+  "key_pool_providers": [
+    "nvidia",
+    "vsllm"
+  ]
+}
