@@ -18,6 +18,7 @@ import {
 import type { EnginePaths } from "../storage.ts";
 import type { ReflectTaskResult, createReflectTask } from "./reflect.ts";
 import type { ClusterTaskResult, createClusterTask } from "./cluster.ts";
+import type { CycleTaskResult, createCycleTask } from "./cycle.ts";
 
 export interface TriggerTaskDeps {
   db: SqliteDatabase;
@@ -25,6 +26,8 @@ export interface TriggerTaskDeps {
   root: string;
   reflectTask: ReturnType<typeof createReflectTask>;
   clusterTask: ReturnType<typeof createClusterTask>;
+  cycleTask?: ReturnType<typeof createCycleTask>;
+  onFatal?: (error: string) => void;
   minGapMs?: number;
 }
 
@@ -36,6 +39,14 @@ export type TriggerTaskCheckpoint =
   | {
       phase: "after_cluster";
       childId: TaskId<ClusterTaskResult>;
+      reflectTaskId: TaskId<ReflectTaskResult>;
+      startedAt: string;
+      reasons: string[];
+    }
+  | {
+      phase: "after_cycle";
+      childId: TaskId<CycleTaskResult>;
+      clusterTaskId: TaskId<ClusterTaskResult>;
       reflectTaskId: TaskId<ReflectTaskResult>;
       startedAt: string;
       reasons: string[];
@@ -259,6 +270,44 @@ export function createTriggerTask(deps: TriggerTaskDeps) {
         const now = runtime.now();
         const iso = new Date(now).toISOString();
         const config = readConfig(await runtime.snapshot(EngineConfigDoc, context));
+        if (deps.cycleTask) {
+          const cycleTask = deps.cycleTask;
+          await runtime.commit(async (tx) => {
+            const snapshot = await tx.doc(ClusterSnapshotDoc);
+            snapshot.taskId = checkpoint.childId;
+            snapshot.createdAt = result.createdAt;
+            snapshot.clustersFound = result.clustersFound;
+            snapshot.qualifying = result.qualifying;
+            snapshot.clusters = toJsonValue(result.clusters);
+
+            const td = await tx.doc(TriggerStateDoc);
+            td.lastPollAt = iso;
+            td.lastReflectTaskId = checkpoint.reflectTaskId;
+            td.lastClusterTaskId = checkpoint.childId;
+            td.lastReasons = checkpoint.reasons;
+            td.lastSnapshotAt = iso;
+
+            const cycleId = await tx.createTask(
+              cycleTask,
+              { clusters: toJsonValue(result.clusters), startedAtMs: now },
+              { ownership: { kind: "task", taskId: task.id } },
+            );
+            return {
+              status: "waiting",
+              checkpoint: {
+                phase: "after_cycle",
+                childId: cycleId,
+                clusterTaskId: checkpoint.childId,
+                reflectTaskId: checkpoint.reflectTaskId,
+                startedAt: checkpoint.startedAt,
+                reasons: checkpoint.reasons,
+              },
+              on: [cycleId],
+              policy: "allSettled",
+            };
+          }, context);
+          return;
+        }
         const until = computeSleepUntil(now, config, {}, iso, minGapMs);
         await runtime.commit(async (tx) => {
           const snapshot = await tx.doc(ClusterSnapshotDoc);
@@ -284,6 +333,44 @@ export function createTriggerTask(deps: TriggerTaskDeps) {
           rd.sessions = toJsonValue(rd.sessions);
           return { status: "sleeping", until, checkpoint: { phase: "poll" } };
         }, context);
+      },
+      after_cycle: async (task, runtime, context) => {
+        const checkpoint = task.state.checkpoint;
+        const outcomes = await runtime.outcomes([checkpoint.childId], context);
+        const cycleOutcome = outcomes[0];
+        const cycleResult =
+          cycleOutcome?.status === "completed" ? (cycleOutcome.result as CycleTaskResult) : null;
+        const error = cycleResult
+          ? cycleResult.fatal
+            ? cycleResult.last_error ?? "cycle failed"
+            : null
+          : `cycle: ${outcomeErrorText(cycleOutcome)}`;
+        const now = runtime.now();
+        const iso = new Date(now).toISOString();
+        const config = readConfig(await runtime.snapshot(EngineConfigDoc, context));
+        const until = computeSleepUntil(now, config, {}, iso, minGapMs);
+        await runtime.commit(async (tx) => {
+          const td = await tx.doc(TriggerStateDoc);
+          const previousDeferred = td.deferredCount ?? 0;
+          const cycleDeferred = cycleResult?.deferred ?? 0;
+          td.deferredCount = error ? Math.max(previousDeferred, cycleDeferred) : cycleDeferred;
+          td.lastCycleTs = iso;
+          td.lastCycleAt = iso;
+          td.lastPollAt = iso;
+          td.lastError = error;
+          td.cycles = (td.cycles ?? 0) + 1;
+          td.lastReflectTaskId = checkpoint.reflectTaskId;
+          td.lastClusterTaskId = checkpoint.clusterTaskId;
+          td.lastCycleTaskId = checkpoint.childId;
+          td.lastReasons = checkpoint.reasons;
+          td.lastSnapshotAt = iso;
+
+          const rd = await tx.doc(ReflectStateDoc);
+          resetPendingTurns(rd.sessions);
+          rd.sessions = toJsonValue(rd.sessions);
+          return { status: "sleeping", until, checkpoint: { phase: "poll" } };
+        }, context);
+        if (error) deps.onFatal?.(error);
       },
     },
     abort: async (_task, runtime, context) => {

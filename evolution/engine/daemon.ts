@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai/models";
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
+import { createEngineModels } from "./models.ts";
 import type { EnginePaths } from "./storage.ts";
 import { enginePaths, openDurableStorage, openEngineWriter } from "./storage.ts";
 import type { SpoolRequest } from "./spool.ts";
@@ -14,6 +14,15 @@ import { createReflectTask } from "./tasks/reflect.ts";
 import { createClusterTask } from "./tasks/cluster.ts";
 import { createIngestServiceTask } from "./tasks/service-ingest.ts";
 import { createControlServiceTask, applyControlRequest } from "./tasks/service-control.ts";
+import { createProposeTask } from "./tasks/propose.ts";
+import { createAdmitTask } from "./tasks/admit.ts";
+import { createGateTask } from "./tasks/gate.ts";
+import { createSmokeTask } from "./tasks/smoke.ts";
+import { createApplyTask } from "./tasks/apply.ts";
+import { createPublishTask } from "./tasks/publish.ts";
+import { createDeployTask } from "./tasks/deploy.ts";
+import { createPruneTask } from "./tasks/prune.ts";
+import { createCycleTask } from "./tasks/cycle.ts";
 
 export interface DaemonPidFile {
   pid: number;
@@ -130,7 +139,34 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
   try {
     const reflectTask = createReflectTask({ ledgerPath: paths.ledgerPath, root });
     const clusterTask = createClusterTask({ ledgerPath: paths.ledgerPath });
-    const triggerTask = createTriggerTask({ db: engine.db, paths, root, reflectTask, clusterTask });
+    const proposeTask = createProposeTask({ root });
+    const admitTask = createAdmitTask({ root });
+    const gateTask = createGateTask({ root });
+    const smokeTask = createSmokeTask();
+    const applyTask = createApplyTask({ root });
+    const publishTask = createPublishTask({ root });
+    const deployTask = createDeployTask({ root });
+    const pruneTask = createPruneTask({ root });
+    const cycleTask = createCycleTask({
+      root,
+      proposeTask,
+      admitTask,
+      gateTask,
+      smokeTask,
+      applyTask,
+      publishTask,
+      deployTask,
+      pruneTask,
+    });
+    const triggerTask = createTriggerTask({
+      db: engine.db,
+      paths,
+      root,
+      reflectTask,
+      clusterTask,
+      cycleTask,
+      onFatal: requestStop,
+    });
     const ingestTask = createIngestServiceTask({ db: engine.db, paths, tickMs, once: options.once });
     const controlTask = createControlServiceTask({
       db: engine.db,
@@ -145,13 +181,28 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
     registry.install(
       defineExtension({
         name: "mcness-engine",
-        tasks: [triggerTask, reflectTask, clusterTask, ingestTask, controlTask],
+        tasks: [
+          triggerTask,
+          reflectTask,
+          clusterTask,
+          ingestTask,
+          controlTask,
+          proposeTask,
+          admitTask,
+          gateTask,
+          smokeTask,
+          applyTask,
+          publishTask,
+          deployTask,
+          pruneTask,
+          cycleTask,
+        ],
       }),
     );
     harness = await Harness.open(
       storage,
       {
-        models: createModels(),
+        models: createEngineModels(),
         registry,
         now,
         onReport: (report) => {

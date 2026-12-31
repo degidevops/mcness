@@ -72,11 +72,11 @@ export function defaultCommandRunner(
   }
 }
 
-function errorText(res: CommandResult): string {
+export function errorText(res: CommandResult): string {
   return [res.stderr.trim(), res.stdout.trim()].filter(Boolean).join(" | ") || `exit ${res.status}`;
 }
 
-function isNetworkError(res: CommandResult): boolean {
+export function isNetworkError(res: CommandResult): boolean {
   const text = `${res.stderr} ${res.stdout}`.toLowerCase();
   return /network|timeout|timed out|connection|could not resolve|tls|502|503|504|econn|etimedout|unable to access/.test(text);
 }
@@ -94,7 +94,7 @@ function parseGithubRepo(remoteUrl: string): string | null {
   return match ? match[1] : null;
 }
 
-function resolveRepoSlug(root: string, runner: CommandRunner, explicit: string | undefined, envName: string): string | null {
+export function resolveRepoSlug(root: string, runner: CommandRunner, explicit: string | undefined, envName: string): string | null {
   if (explicit) return explicit;
   if (process.env[envName]) return process.env[envName]!;
   const res = runner("git", ["remote", "get-url", "origin"], { cwd: root });
@@ -102,7 +102,7 @@ function resolveRepoSlug(root: string, runner: CommandRunner, explicit: string |
   return parseGithubRepo(res.stdout);
 }
 
-function parseStatusPaths(stdout: string): string[] {
+export function parseStatusPaths(stdout: string): string[] {
   return stdout
     .split(/\r?\n/)
     .filter((line) => line.length > 0)
@@ -118,7 +118,7 @@ const ALLOWED_MCNESS_DIRTY = new Set([
   "evolution/reports/last-known-good.json",
 ]);
 
-function retryOnce(
+export function retryOnce(
   runner: CommandRunner,
   command: string,
   args: string[],
@@ -134,13 +134,14 @@ function retryOnce(
   return res;
 }
 
-function preflightRepo(
+export function preflightRepo(
   root: string,
   label: string,
   baseBranch: string,
   runner: CommandRunner,
   retryDelayMs: number,
-  allowReportDirty: boolean
+  allowReportDirty: boolean,
+  extraAllowedDirty: ReadonlySet<string> = new Set()
 ): string | null {
   if (!existsSync(root)) return `${label} repository root does not exist: ${root}`;
 
@@ -154,9 +155,11 @@ function preflightRepo(
   const statusRes = runner("git", ["status", "--porcelain"], { cwd: root });
   if (statusRes.status !== 0) return `${label} git status failed: ${errorText(statusRes)}`;
   const dirtyPaths = parseStatusPaths(statusRes.stdout);
-  const disallowed = allowReportDirty
-    ? dirtyPaths.filter((p) => !ALLOWED_MCNESS_DIRTY.has(p))
-    : dirtyPaths;
+  const disallowed = dirtyPaths.filter((p) => {
+    if (allowReportDirty && ALLOWED_MCNESS_DIRTY.has(p)) return false;
+    if (extraAllowedDirty.has(p)) return false;
+    return true;
+  });
   if (disallowed.length > 0) {
     return `${label} working tree is not clean: ${disallowed.slice(0, 5).join(", ")}`;
   }
@@ -184,12 +187,12 @@ function preflightRepo(
   return null;
 }
 
-function safeBranchName(candidateId: string): string {
+export function safeBranchName(candidateId: string): string {
   const cleaned = candidateId.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-");
   return `evolve/${cleaned || "patch"}`;
 }
 
-function buildPrBody(candidate: CandidateProposal, gateDecision: GateDecision, mergedCommit?: string): string {
+export function buildPrBody(candidate: CandidateProposal, gateDecision: GateDecision, mergedCommit?: string): string {
   const lines = [
     "## Evolution Patch",
     "",
@@ -209,7 +212,7 @@ function buildPrBody(candidate: CandidateProposal, gateDecision: GateDecision, m
   return lines.join("\n");
 }
 
-function createPullRequest(
+export function createPullRequest(
   runner: CommandRunner,
   repo: string,
   baseBranch: string,
@@ -233,7 +236,7 @@ function createPullRequest(
   return { url: match[0] };
 }
 
-function waitForMerge(
+export function waitForMerge(
   runner: CommandRunner,
   repo: string,
   prUrl: string,
@@ -261,7 +264,7 @@ function waitForMerge(
   }
 }
 
-function mergePullRequest(
+export function mergePullRequest(
   runner: CommandRunner,
   repo: string,
   prUrl: string,
@@ -285,7 +288,7 @@ function mergePullRequest(
   return null;
 }
 
-function syncBaseBranch(
+export function syncBaseBranch(
   runner: CommandRunner,
   root: string,
   baseBranch: string,
@@ -307,11 +310,11 @@ function syncBaseBranch(
   return null;
 }
 
-function checkoutBaseBestEffort(runner: CommandRunner, root: string, baseBranch: string): void {
+export function checkoutBaseBestEffort(runner: CommandRunner, root: string, baseBranch: string): void {
   runner("git", ["checkout", baseBranch], { cwd: root });
 }
 
-function resolveMergedPatchCommit(runner: CommandRunner, root: string, patchId: string): string | undefined {
+export function resolveMergedPatchCommit(runner: CommandRunner, root: string, patchId: string): string | undefined {
   const res = runner("git", ["log", "-1", "--format=%H", `--grep=apply patch ${patchId}`], { cwd: root });
   if (res.status === 0) {
     const sha = res.stdout.trim().split(/\s+/)[0];
