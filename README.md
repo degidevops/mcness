@@ -41,7 +41,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
    - **Quality Gate (`strategy/quality.ts`)**: Menolak proposal skill yang tipis/generic boilerplate/tanpa detail konkret, memvalidasi grounding terhadap evidence cluster, dan memblokir fallback fabrikasi saat evidence kosong.
    - **Admission Control (`enforce/admit.ts`)**: Memfilter pelanggaran L1/L2 dan batas kuota `caps.yaml`.
    - **Evaluation Gate (`enforce/gate.ts`)**: Menolak kandidat jika menyebabkan penurunan skor atau regresi pada task manapun.
-   - **Atomic Apply & Rollback (`enforce/apply.ts`, `enforce/rollback.ts`)**: Menerapkan patch dengan commit metadata terstruktur atau me-rollback jika terjadi anomali.
+   - **PR Publish Automation & Rollback (`enforce/publish.ts`, `enforce/apply.ts`, `enforce/rollback.ts`)**: Setiap kandidat lolos gate dipublikasikan sebagai satu branch/commit/PR di `mcness` (`evolve/<patch-id>`, commit apply + metadata terstruktur), di-merge `--rebase --delete-branch`, lalu perubahan yang sama di-mirror ke repo `dstack` (artifact + pointer submodule `apps/mcness`) lewat PR kedua, baru setelah itu di-deploy ke runtime `~/.pi/agent`. Kegagalan publish bersifat fail-closed: retry sekali untuk error jaringan/push, watcher berhenti, runtime tidak di-deploy; rollback mencari commit patch lewat metadata bila SHA berubah akibat rebase-merge.
    - **dstack Bridge (`enforce/deploy.ts`)**: Mirror artefak deployed (`skills/`, `extensions/`, `agents/`) ke repo dstack termasuk deletion, lalu menjalankan `scripts/sync.sh --harness pi` dengan `PI_AGENT_DIR` mengarah ke root `~/.pi/agent` (atau override).
 
 5. **Coherence Review & Report (`strategy/coherence.ts`, `report.ts`)**:
@@ -53,7 +53,7 @@ Sesuai arXiv:2512.18552 dan spesifikasi di `SPEC.md`:
 ## Perintah Kerja
 
 ```bash
-# Menjalankan seluruh test suite (98 unit & integration tests)
+# Menjalankan seluruh test suite (101 unit & integration tests)
 node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Menjalankan benchmark runner deterministik

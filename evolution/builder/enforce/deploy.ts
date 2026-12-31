@@ -103,11 +103,127 @@ function recordUtilityArtifacts(
   writeFileSync(regPath, JSON.stringify(records, null, 2) + "\n", "utf8");
 }
 
+export interface MirrorResult {
+  success: boolean;
+  changed_paths: string[];
+  reasons: string[];
+}
+
+interface DstackMirrorTarget {
+  relTarget: string;
+  name: string;
+  type: "skill" | "extension" | "agent";
+}
+
+function resolveDstackMirrorTarget(changePath: string): DstackMirrorTarget | null {
+  const skillMatch = changePath.match(/(?:evolution\/artifacts\/)?skills\/([^/]+)\/SKILL\.md$/);
+  if (skillMatch) {
+    const name = skillMatch[1];
+    if (!safeArtifactName(name)) return null;
+    return { relTarget: join("skills", name, "SKILL.md").replace(/\\/g, "/"), name, type: "skill" };
+  }
+  const extMatch = changePath.match(/(?:evolution\/artifacts\/)?extensions\/([^/]+)\/(.+)$/);
+  if (extMatch) {
+    const name = extMatch[1];
+    const fileName = extMatch[2].split("/").pop() || "index.ts";
+    if (!safeArtifactName(name) || !safeArtifactName(fileName)) return null;
+    return {
+      relTarget: join("harnesses", "pi", "extensions", name, fileName).replace(/\\/g, "/"),
+      name,
+      type: "extension",
+    };
+  }
+  const agentMatch = changePath.match(/(?:evolution\/artifacts\/|\.pi\/)?agents\/([^/]+)$/);
+  if (agentMatch) {
+    const fileName = agentMatch[1];
+    if (!safeArtifactName(fileName) || !fileName.endsWith(".md")) return null;
+    return { relTarget: join("agents", fileName).replace(/\\/g, "/"), name: fileName, type: "agent" };
+  }
+  return null;
+}
+
+export function mirrorCandidateToDstack(
+  candidate: CandidateProposal,
+  dstackRoot: string,
+  root: string = process.cwd()
+): MirrorResult {
+  const reasons = [...validateCandidatePolicy(candidate), ...validateProposalArtifacts(candidate).reasons];
+  if (reasons.length > 0) {
+    return { success: false, changed_paths: [], reasons };
+  }
+  if (!existsSync(dstackRoot)) {
+    return { success: false, changed_paths: [], reasons: [`Dstack root does not exist: ${dstackRoot}`] };
+  }
+  const changedPaths: string[] = [];
+  const mutations: Mutation[] = [];
+  const backup = (target: string): void => {
+    if (mutations.some((m) => m.target === target)) return;
+    mutations.push({
+      target,
+      existed: existsSync(target),
+      data: existsSync(target) ? readFileSync(target) : undefined,
+    });
+  };
+  const restoreAll = (): void => {
+    for (const mutation of [...mutations].reverse()) {
+      try {
+        if (mutation.existed) {
+          mkdirSync(dirname(mutation.target), { recursive: true });
+          writeFileSync(mutation.target, mutation.data ?? Buffer.alloc(0));
+        } else if (existsSync(mutation.target)) {
+          rmSync(mutation.target, { force: true });
+        }
+      } catch {
+        // Best-effort rollback
+      }
+    }
+  };
+
+  for (const change of candidate.changes) {
+    const targetInfo = resolveDstackMirrorTarget(change.path);
+    if (!targetInfo) continue;
+    const dest = resolveSafePath(dstackRoot, targetInfo.relTarget);
+    if (!dest) {
+      reasons.push(`Unsafe dstack mirror target rejected: ${targetInfo.relTarget}`);
+      break;
+    }
+    if (change.action === "delete") {
+      if (!existsSync(dest)) continue;
+      backup(dest);
+      rmSync(dest, { force: true });
+      changedPaths.push(targetInfo.relTarget);
+      continue;
+    }
+    backup(dest);
+    try {
+      mkdirSync(dirname(dest), { recursive: true });
+      if (change.content !== undefined) {
+        writeFileSync(dest, change.content, "utf8");
+      } else {
+        const source = resolveSafePath(root, change.path);
+        if (!source || !existsSync(source)) throw new Error(`Source file not found: ${change.path}`);
+        cpSync(source, dest);
+      }
+      changedPaths.push(targetInfo.relTarget);
+    } catch (err: unknown) {
+      reasons.push(`Failed to mirror ${change.path}: ${err instanceof Error ? err.message : String(err)}`);
+      break;
+    }
+  }
+
+  if (reasons.length > 0) {
+    restoreAll();
+    return { success: false, changed_paths: [], reasons };
+  }
+  return { success: true, changed_paths: [...new Set(changedPaths)], reasons: [] };
+}
+
 export function deployCandidate(
   candidate: CandidateProposal,
   piAgentRoot: string = getPiAgentRoot(),
   root: string = process.cwd(),
-  recordUtility: boolean = false
+  recordUtility: boolean = false,
+  options: { mirrorDstack?: boolean } = {}
 ): DeployResult {
   const policyReasons = [...validateCandidatePolicy(candidate), ...validateProposalArtifacts(candidate).reasons];
   if (policyReasons.length > 0) {
@@ -250,7 +366,7 @@ export function deployCandidate(
   }
 
   let dstackSyncResult: { synced: boolean; error?: string } | undefined;
-  const dstackRoot = resolveDstackRoot(root);
+  const dstackRoot = options.mirrorDstack === false ? null : resolveDstackRoot(root);
   if (dstackRoot && deployedArtifacts.length > 0) {
     try {
       for (const artifact of deployedArtifacts) {

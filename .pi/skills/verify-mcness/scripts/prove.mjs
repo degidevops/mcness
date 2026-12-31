@@ -291,11 +291,25 @@ try {
   fail("Feature 6: Swarm integration check failed", e.message);
 }
 
+try {
+  const pubOut = runTestFiles([
+    "evolution/builder/test/publish.test.ts",
+    "evolution/builder/test/apply.test.ts",
+  ]);
+  check(
+    pubOut.includes("pass 4") && pubOut.includes("fail 0"),
+    "Feature 7: PR publish automation verified (mcness + dstack PRs, fail-closed, rebase rollback fallback; 4/4 tests)",
+    "Feature 7: PR publish automation tests failed",
+  );
+} catch (e) {
+  fail("Feature 7: PR publish automation check failed", e.message);
+}
+
 cleanupTemps();
 
 console.log("\n================================================");
 if (failed === 0) {
-  console.log("\x1b[32mALL 6 FEATURES PROVEN WORKING DIRECTLY ON DISK & RUNTIME.\x1b[0m");
+  console.log("\x1b[32mALL 7 FEATURES PROVEN WORKING DIRECTLY ON DISK & RUNTIME.\x1b[0m");
   process.exit(0);
 } else {
   console.error(`\x1b[31m${failed} VERIFICATION CHECKS FAILED.\x1b[0m`);

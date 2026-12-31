@@ -17,7 +17,7 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - `evolution/builder/dashboard.ts` berjalan di `http://127.0.0.1:3110`.
   - Menampilkan: (1) Antrean Masalah Backlog, (2) Status In-Flight Daemon, (3) Riwayat Patch Selesai & Notifikasi Global, (4) Status Caps & Live Logs.
   - Auto-refresh 5 detik, zero external dependency.
-- **Kondisi Test Suite Saat Ini**: **98 / 98 tests passing cleanly**.
+- **Kondisi Test Suite Saat Ini**: **101 / 101 tests passing cleanly**.
 - **Runner CLI Lintas Platform (2026-12-30)**:
   - `scripts/mcness.mjs` (zero-dependency Node, Linux/macOS/Termux/Windows) menyediakan `start`/`stop`/`restart`/`status`/`logs` untuk watcher & dashboard background, plus `doctor`/`test`/`prove`/`bench`/`reflect`/`cycle`.
   - Default watcher background memakai `--dry-run`; mode apply wajib eksplisit `--apply`. PID metadata dan log tersimpan di `.mcness-run/` (gitignored), lock dibersihkan saat stop.
@@ -32,7 +32,7 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - Pilar 2 (Strategy): `run-cycle.ts` default produksi memakai `createDefaultSwarmSynthesizer()` (Researcher -> Planner -> Reviewer via `pi -p --model ... --no-extensions --no-session`, plus explicit `--extension` dari field `extensions` `models.json` untuk provider seperti mcrouter) dengan fallback `HeadlessPiSynthesizer`.
   - Pilar 3 (Enforce): Gate selalu worktree-isolated (`worktree-gate.ts`), opsi dead `useIsolatedWorktree` dihapus.
   - Pilar 4 (Deploy): Validasi agent spec ketat (frontmatter `name`/`description`, opsional `tier`, body prompt non-empty, wajib `.md`), deploy ke `~/.pi/agent/agents/`, mirror dstack termasuk deletion, dan `sync.sh` menerima `PI_AGENT_DIR`.
-  - Tests: total 98/98 pass (termasuk production swarm runner, swarm session reflection, dstack delete/mirror + `PI_AGENT_DIR`, runner CLI lintas platform, proposal quality gate, retry backoff/timeout/heartbeat, dan explicit provider extension loading).
+  - Tests: total 101/101 pass (termasuk production swarm runner, swarm session reflection, dstack delete/mirror + `PI_AGENT_DIR`, runner CLI lintas platform, proposal quality gate, retry backoff/timeout/heartbeat, explicit provider extension loading, dan PR publish automation).
 - **Proposal Quality Gate (2026-12-30)**:
   - `evolution/builder/strategy/quality.ts` menolak skill tipis (<160 karakter/<25 kata), generic boilerplate, dan proposal tanpa detail konkret; memvalidasi grounding terhadap evidence cluster.
   - Diwire ke heuristic `propose.ts`, `HeadlessPiSynthesizer`, Swarm pipeline, `run-cycle.ts`, dan enforce (`validateSkillContent`/`validateProposalArtifacts`); cluster tanpa evidence konkret ditolak, bukan difabrikasi.
@@ -40,6 +40,11 @@ Status serah terima arsitektur dan dokumentasi untuk pengembangan **mcness v2 (G
   - `evolution/builder/cluster-attempts.ts` menyimpan outcome/backoff per signature (hash evidence, retry exponential 6h→24h) sehingga cluster tanpa evidence, ditolak, timeout, atau gagal tidak diulang setiap cycle; evidence berubah membuka retry.
   - `evolution/builder/run-cycle.ts` memfilter cluster tanpa evidence dan retry-backoff sebelum synthesis, memprioritaskan cluster evidence+occurrence, menjalankan synthesis async dengan `AbortSignal` + timeout per cluster (default 9m, dibatasi sisa wall cap), heartbeat live tiap 30s, serta `skipped_count` terpisah dari `deferred_count`. Watcher men-stream log cycle via `onLog` dan mencatat early returns.
   - Tests: total 98/98 pass, termasuk prefilter/prioritas, retry backoff + evidence change, timeout/abort/heartbeat, dan async headless/swarm runners.
+- **PR Publish Automation (2026-12-31, owner-approved)** :
+  - `evolution/builder/enforce/publish.ts`: 1 patch lolos gate = 1 branch/commit/PR `mcness` (`evolve/<patch-id>`) + PR `dstack` terpisah (mirror artifact + pointer submodule `apps/mcness`); merge `--rebase --delete-branch`, sinkron `main` lokal, lalu deploy ke `~/.pi/agent` hanya setelah kedua PR merged.
+  - Fail-closed: retry sekali untuk error jaringan/push; kegagalan apa pun menghentikan watcher, membiarkan PR terbuka, dan tidak men-deploy runtime. `run-cycle.ts` melaporkan `fatal` dan `watch.ts` berhenti.
+  - Rollback `executeRollback` menemukan commit patch lewat metadata (`apply patch <id>`) bila SHA berubah akibat rebase-merge.
+  - Tests: `publish.test.ts` (happy path + fail-closed dstack) dan `apply.test.ts` (rollback setelah SHA rewrite); total 101/101 pass.
 - **Caps Relaxation (2026-12-30, owner-authorized)**:
   - `evolution/constitution/caps.yaml` (L1, owner-authorized): `max_wall_time_minutes` 30→120, `max_candidate_patches` 100→500, `min_gap_minutes` 10→2.
   - `watch.ts` sekarang mengambil `min_gap_minutes` dari `caps.yaml` (fallback default `watch-core.ts` tetap 10m; CLI `--min-gap` tetap override).
@@ -70,7 +75,7 @@ Sistem v2 dan integrasi swarm telah selesai sepenuhnya (delivered). Pengembangan
 ## 3. Perintah Verifikasi Cepat
 
 ```bash
-# Jalankan seluruh test suite yang ada (98 tests)
+# Jalankan seluruh test suite yang ada (101 tests)
 node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/
 
 # Jalankan benchmark deterministik

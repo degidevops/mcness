@@ -10,6 +10,33 @@ export interface RollbackResult {
   reason?: string;
 }
 
+function resolveReversibleCommit(root: string, entry: RegistryEntry): string | null {
+  if (entry.git_commit) {
+    try {
+      const sha = execFileSync("git", ["rev-parse", "--verify", `${entry.git_commit}^{commit}`], {
+        cwd: root,
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      try {
+        execFileSync("git", ["merge-base", "--is-ancestor", sha, "HEAD"], { cwd: root, stdio: "ignore" });
+        return sha;
+      } catch {
+        // Commit exists but is not on the current history (e.g. rebase-merge rewrote its SHA).
+      }
+    } catch {
+      // Recorded commit is absent; fall back to patch metadata search.
+    }
+  }
+  const log = execFileSync(
+    "git",
+    ["log", "--format=%H", "--fixed-strings", `--grep=apply patch ${entry.patch_id}`, "-1"],
+    { cwd: root, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }
+  ).trim();
+  const found = log.split(/\r?\n/).find((line) => line.length > 0);
+  return found ?? null;
+}
+
 export function executeRollback(reason: string, root: string = process.cwd()): RollbackResult {
   const regPath = join(root, "evolution/reports/last-known-good.json");
   if (!existsSync(regPath)) {
@@ -31,7 +58,9 @@ export function executeRollback(reason: string, root: string = process.cwd()): R
 
   const badEntry = list.pop()!;
   try {
-    execFileSync("git", ["revert", "--no-edit", badEntry.git_commit], { cwd: root, stdio: "pipe" });
+    const reversibleCommit = resolveReversibleCommit(root, badEntry);
+    if (!reversibleCommit) throw new Error(`commit not found for patch ${badEntry.patch_id}`);
+    execFileSync("git", ["revert", "--no-edit", reversibleCommit], { cwd: root, stdio: "pipe" });
     const revertCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf-8" }).trim();
     writeFileSync(regPath, JSON.stringify(list, null, 2) + "\n", "utf-8");
     return { rolled_back: true, target_commit: revertCommit, reverted_patch_id: badEntry.patch_id, reason };
