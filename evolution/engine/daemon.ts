@@ -1,14 +1,24 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import type { EnginePaths } from "./storage.ts";
-import { enginePaths, openEngineWriter } from "./storage.ts";
-import { ingestLedger } from "./ingest.ts";
-import { drainSpool, type SpoolRequest } from "./spool.ts";
+import { enginePaths, openDurableStorage, openEngineWriter } from "./storage.ts";
+import type { SpoolRequest } from "./spool.ts";
+import { ensureEngineInitialized } from "./init.ts";
+import { createTriggerTask } from "./tasks/trigger.ts";
+import { createReflectTask } from "./tasks/reflect.ts";
+import { createClusterTask } from "./tasks/cluster.ts";
+import { createIngestServiceTask } from "./tasks/service-ingest.ts";
+import { createControlServiceTask, applyControlRequest } from "./tasks/service-control.ts";
 
 export interface DaemonPidFile {
   pid: number;
   startedAt: string;
+  token: string;
 }
 
 export interface DaemonOptions {
@@ -41,7 +51,11 @@ export function readPidFile(pidPath: string): DaemonPidFile | null {
   try {
     const parsed = JSON.parse(readFileSync(pidPath, "utf8")) as Partial<DaemonPidFile>;
     if (typeof parsed.pid !== "number" || typeof parsed.startedAt !== "string") return null;
-    return { pid: parsed.pid, startedAt: parsed.startedAt };
+    return {
+      pid: parsed.pid,
+      startedAt: parsed.startedAt,
+      token: typeof parsed.token === "string" ? parsed.token : "",
+    };
   } catch {
     return null;
   }
@@ -53,42 +67,28 @@ export function daemonRunning(pidPath: string): DaemonPidFile | null {
   return pid;
 }
 
-function setMeta(db: SqliteDatabase, key: string, value: string, iso: string): Promise<unknown> {
-  return db.run(
-    `INSERT INTO mcness_meta (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    key,
-    value,
-    iso
-  );
-}
-
 export async function applyControl(
   db: SqliteDatabase,
   requests: SpoolRequest[],
-  now: () => number
+  now: () => number,
 ): Promise<boolean> {
   let stopped = false;
-  const iso = new Date(now()).toISOString();
   for (const request of requests) {
-    if (request.action === "stop") {
-      stopped = true;
-      continue;
-    }
-    const approvalId = request.payload.approvalId;
-    if (typeof approvalId !== "string") continue;
-    const status = request.action === "approve" ? "approved" : "rejected";
-    const decision = typeof request.payload.decision === "string" ? request.payload.decision : null;
-    await db.run(
-      `UPDATE mcness_approvals SET status = ?, decided_at = ?, decision = ?
-       WHERE id = ? AND status = 'pending'`,
-      status,
-      iso,
-      decision,
-      approvalId
-    );
+    const result = await applyControlRequest(db, request, undefined, now);
+    if (result === "stop") stopped = true;
   }
   return stopped;
+}
+
+async function waitUntilOnceDone(harness: Harness, context: Context, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const inspection = await harness.inspect(context);
+    const live = new Set(inspection.tasks.map((task) => task.record.kind));
+    if (!live.has("mcness.ingest") && !live.has("mcness.control")) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("daemon once timed out waiting for a tick");
 }
 
 export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
@@ -104,51 +104,107 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
 
   mkdirSync(dirname(paths.pidPath), { recursive: true });
   mkdirSync(paths.controlDir, { recursive: true });
-  writeFileSync(paths.pidPath, JSON.stringify({ pid: process.pid, startedAt: new Date(now()).toISOString() }));
+  const token = randomUUID();
+  writeFileSync(
+    paths.pidPath,
+    JSON.stringify({ pid: process.pid, startedAt: new Date(now()).toISOString(), token }),
+  );
 
   const engine = await openEngineWriter(paths);
-  let ticks = 0;
+  const storage = await openDurableStorage(engine.db);
+  const context = BACKGROUND_CONTEXT;
   let stopped = false;
-
-  const onAbort = (): void => {
+  let resolveStop: (() => void) | null = null;
+  const stopPromise = new Promise<void>((resolve) => {
+    resolveStop = resolve;
+  });
+  const requestStop = (): void => {
+    if (stopped) return;
     stopped = true;
+    resolveStop?.();
   };
+  const onAbort = (): void => requestStop();
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
+  let harness: Harness | null = null;
   try {
-    await setMeta(engine.db, "daemon:pid", String(process.pid), new Date(now()).toISOString());
-    while (!stopped) {
-      ticks += 1;
-      const iso = new Date(now()).toISOString();
-      const drained = drainSpool(paths.controlDir);
-      const controlStop = await applyControl(engine.db, drained.requests, now);
-      const ingest = await ingestLedger(engine.db, paths.ledgerPath, now);
-      await setMeta(engine.db, "daemon:heartbeat", iso, iso);
-      await setMeta(engine.db, "daemon:ticks", String(ticks), iso);
-      if (controlStop) stopped = true;
-      if (options.once) break;
-      if (stopped) break;
-      await sleep(tickMs, options.signal);
+    const reflectTask = createReflectTask({ ledgerPath: paths.ledgerPath, root });
+    const clusterTask = createClusterTask({ ledgerPath: paths.ledgerPath });
+    const triggerTask = createTriggerTask({ db: engine.db, paths, root, reflectTask, clusterTask });
+    const ingestTask = createIngestServiceTask({ db: engine.db, paths, tickMs, once: options.once });
+    const controlTask = createControlServiceTask({
+      db: engine.db,
+      paths,
+      tickMs,
+      pid: process.pid,
+      token,
+      onStop: requestStop,
+      once: options.once,
+    });
+    const registry = createRegistry();
+    registry.install(
+      defineExtension({
+        name: "mcness-engine",
+        tasks: [triggerTask, reflectTask, clusterTask, ingestTask, controlTask],
+      }),
+    );
+    harness = await Harness.open(
+      storage,
+      {
+        models: createModels(),
+        registry,
+        now,
+        onReport: (report) => {
+          const detail = report.error instanceof Error ? report.error.stack ?? report.error.message : String(report.error);
+          process.stderr.write(`[mcness] ${report.info.kind}: ${detail}\n`);
+        },
+      },
+      context,
+    );
+    const rootConversation = await harness.root(context);
+    await ensureEngineInitialized(harness, context, { root, paths, now });
+
+    const inspection = await harness.inspect(context);
+    const liveRootKinds = new Set(
+      inspection.tasks.filter((task) => task.record.owner === undefined).map((task) => task.record.kind),
+    );
+    const conversationOwnership = { kind: "conversation" as const };
+    await harness.commit(async (tx) => {
+      if (!liveRootKinds.has("mcness.ingest")) {
+        await tx.createTask(ingestTask, {}, {
+          ownership: conversationOwnership,
+          conversationId: rootConversation.id,
+          background: true,
+        });
+      }
+      if (!liveRootKinds.has("mcness.control")) {
+        await tx.createTask(controlTask, {}, {
+          ownership: conversationOwnership,
+          conversationId: rootConversation.id,
+          background: true,
+        });
+      }
+      if (!options.once && !liveRootKinds.has("mcness.trigger")) {
+        await tx.createTask(triggerTask, {}, {
+          ownership: conversationOwnership,
+          conversationId: rootConversation.id,
+        });
+      }
+    }, context);
+    harness.resume();
+
+    if (options.once) {
+      await waitUntilOnceDone(harness, context, 10_000);
+      return;
     }
+    await stopPromise;
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
+    if (harness) await harness.close(context);
     await engine.close();
     const current = readPidFile(paths.pidPath);
     if (current?.pid === process.pid) rmSync(paths.pidPath, { force: true });
   }
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    }
-    signal?.addEventListener("abort", done, { once: true });
-  });
 }
 
 export function summarizeDaemon(paths: EnginePaths): { pid: DaemonPidFile | null; alive: boolean } {

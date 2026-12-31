@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, write
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { enginePaths, type EnginePaths } from "./storage.ts";
-import { daemonRunning, runDaemon, summarizeDaemon } from "./daemon.ts";
+import { daemonRunning, readPidFile, runDaemon, summarizeDaemon } from "./daemon.ts";
 import { collectState, startEngineDashboard } from "./dashboard.ts";
+import { writeSpoolRequest } from "./spool.ts";
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -105,20 +106,29 @@ function alive(pid: number | null): boolean {
   }
 }
 
-function spawnDetached(script: string, args: string[], logPath: string, pidPath: string, env: NodeJS.ProcessEnv): void {
+function spawnDetached(script: string, args: string[], logPath: string, pidPath: string | null, env: NodeJS.ProcessEnv): void {
   mkdirSync(join(logPath, ".."), { recursive: true });
   const logFd = openSync(logPath, "a");
   const child = spawn(process.execPath, [script, ...args], { detached: true, stdio: ["ignore", logFd, logFd], env });
   closeSync(logFd);
   child.unref();
-  if (child.pid) {
+  if (pidPath && child.pid) {
     writeFileSync(pidPath, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }));
   }
 }
 
 async function cmdDaemon(flags: Map<string, string | true>): Promise<number> {
   assertKnownFlags(flags, ["once"]);
-  await runDaemon({ root: ROOT, paths: paths(), once: flags.has("once") });
+  const controller = new AbortController();
+  const onSignal = (): void => controller.abort();
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  try {
+    await runDaemon({ root: ROOT, paths: paths(), once: flags.has("once"), signal: controller.signal });
+  } finally {
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+  }
   return 0;
 }
 
@@ -150,7 +160,7 @@ async function cmdStart(flags: Map<string, string | true>): Promise<number> {
 
   const daemonPid = daemonPidPath(p);
   if (!daemonRunning(daemonPid)) {
-    spawnDetached(SELF, ["daemon"], daemonLogPath(p), daemonPid, process.env);
+    spawnDetached(SELF, ["daemon"], daemonLogPath(p), null, process.env);
   }
   const dashPid = dashboardPidPath(p);
   const port = flagNumber(flags, "port") ?? envPort() ?? 3110;
@@ -169,21 +179,46 @@ function daemonLogPath(p: EnginePaths): string {
   return join(runDir(p), "daemon.log");
 }
 
-function cmdStop(_flags: Map<string, string | true>): Promise<number> {
-  const p = paths();
-  for (const pidPath of [daemonPidPath(p), dashboardPidPath(p)]) {
-    const pid = readPid(pidPath);
-    if (alive(pid)) {
-      try {
-        process.kill(pid as number, "SIGTERM");
-      } catch {
-        // already gone
-      }
+async function stopDaemon(p: EnginePaths): Promise<void> {
+  const daemonPid = daemonPidPath(p);
+  const info = readPidFile(daemonPid);
+  if (info && alive(info.pid)) {
+    try {
+      writeSpoolRequest(p.controlDir, "stop", { pid: info.pid, token: info.token });
+    } catch {
+      // fall through to signal below
     }
-    rmSync(pidPath, { force: true });
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && daemonRunning(daemonPid)) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
+  const current = readPidFile(daemonPid);
+  if (current && alive(current.pid)) {
+    try {
+      process.kill(current.pid, "SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+  rmSync(daemonPid, { force: true });
+}
+
+async function cmdStop(_flags: Map<string, string | true>): Promise<number> {
+  const p = paths();
+  await stopDaemon(p);
+  const dashPidPath = dashboardPidPath(p);
+  const dashPid = readPid(dashPidPath);
+  if (alive(dashPid)) {
+    try {
+      process.kill(dashPid as number, "SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+  rmSync(dashPidPath, { force: true });
   process.stdout.write("stopped daemon + dashboard\n");
-  return Promise.resolve(0);
+  return 0;
 }
 
 function cmdStatus(_flags: Map<string, string | true>): number {

@@ -74,3 +74,56 @@ export function drainSpool(dir: string): SpoolDrain {
   }
   return { requests, invalid };
 }
+
+export interface SpoolProcessResult {
+  processed: SpoolRequest[];
+  invalid: string[];
+  failed: string[];
+}
+
+export async function processSpool(
+  dir: string,
+  handler: (request: SpoolRequest) => Promise<void> | void,
+): Promise<SpoolProcessResult> {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).filter((name) => name.endsWith(".json"));
+  } catch {
+    return { processed: [], invalid: [], failed: [] };
+  }
+  const processed: SpoolRequest[] = [];
+  const invalid: string[] = [];
+  const failed: string[] = [];
+  for (const name of entries.sort()) {
+    const path = join(dir, name);
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch {
+      continue;
+    }
+    const request = parseRequest(raw);
+    if (!request) {
+      invalid.push(name);
+      try {
+        unlinkSync(path);
+      } catch {
+        // already removed
+      }
+      continue;
+    }
+    try {
+      await handler(request);
+    } catch {
+      failed.push(name);
+      continue;
+    }
+    processed.push(request);
+    try {
+      unlinkSync(path);
+    } catch {
+      // already removed
+    }
+  }
+  return { processed, invalid, failed };
+}
