@@ -1,6 +1,6 @@
 # mcness — Durable Self-Evolving Coding Agent Harness
 
-**mcness** adalah harness self-evolving untuk coding agent berbasis `pi`. Sistem ini merekam jejak eksekusi dan error kerja, lalu secara *out-of-band* menyintesis, menguji, dan menerapkan perbaikan pada lingkungannya sendiri (rule, prompt, konfigurasi, skill, extension) tanpa regresi dan di bawah konstitusi yang terkunci (L1).
+**mcness** adalah harness self-evolving untuk coding agent dengan inti portabel yang harness-agnostic. Sistem ini merekam jejak eksekusi dan error kerja, lalu secara *out-of-band* menyintesis, menguji, dan menerapkan perbaikan pada lingkungannya sendiri (rule, prompt, konfigurasi, skill, extension) tanpa regresi dan di bawah konstitusi yang terkunci (L1).
 
 > **Core Principle**: Evolusi lingkungan (bukan bobot model), maker ≠ reviewer, konstitusi tidak bisa diamandemen secara otonom, dan instruksi tetap dapat dipahami model (`AGENTS.md` ≤ 60 baris).
 
@@ -17,7 +17,7 @@
 ## Arsitektur Durable Engine
 
 1. **Out-of-Band Session Reflector & Ledger (`evolution/builder/reflect-core.ts`, `evolution/engine/tasks/reflect.ts`)**:
-   - Memindai transkrip sesi JSONL di `~/.pi/agent/sessions/` dan sesi worker `pi-swarm-suite` di `.pi/swarm/teams/**/sessions/**`.
+   - Memindai transkrip sesi JSONL lewat `SessionAdapter` (default Pi: `~/.pi/agent/sessions/` dan `.pi/swarm/teams/**/sessions/**`).
    - Menangkap `tool_error`, `failed_check`, `rework`, capability denial, verifikasi dangkal, dan koreksi user.
    - Menulis sinyal ke append-only ledger `~/.mcness/signals.jsonl`; cursor byte-offset dan `pendingTurns` disimpan di SQLite durable state.
 
@@ -34,7 +34,7 @@
 4. **Evolution Pipeline (`evolution/builder/` + `evolution/engine/tasks/`)**:
    - **Clustering (`cluster.ts`)**: Mengelompokkan sinyal error berulang (≥ 2 kali).
    - **Backlog Resilience (`cluster-attempts.ts`, `engine/attempts.ts`)**: Cluster tanpa evidence konkret di-skip sebelum LLM; cluster gagal/ditolak masuk retry backoff eksponensial (6h→24h) dan di-retry hanya jika evidence berubah; cluster actionable diprioritaskan.
-   - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`, `engine/tasks/propose.ts`)**: Tiga panggilan `pi-ai` langsung (Researcher → Planner → Reviewer) melalui `ModelRouter`; kualitas proposal divalidasi `strategy/quality.ts` terhadap evidence cluster.
+   - **Strategy Proposal (`strategy/propose-swarm.ts`, `strategy/propose-llm.ts`, `engine/tasks/propose.ts`)**: Tiga panggilan `pi-ai` langsung (Researcher → Planner → Reviewer) melalui `ModelGateway` portabel (`evolution/core/model/`) dengan routing, fallback, key pool, timeout, dan cooldown; kualitas proposal divalidasi `strategy/quality.ts` terhadap evidence cluster.
    - **Admission Control (`enforce/admit.ts`, `engine/tasks/admit.ts`)**: Memfilter pelanggaran L1/L2 dan batas kuota `caps.yaml`.
    - **Evaluation Gate (`enforce/gate.ts`, `engine/tasks/gate.ts`)**: Menjalankan baseline bench lalu gate terisolasi; menolak regresi.
    - **Apply, Publish, Deploy, Prune, Rollback (`enforce/apply.ts`, `publish.ts`, `deploy.ts`, `prune.ts`, `rollback.ts`)**: Satu patch lolos gate menjadi satu PR `mcness` (`evolve/<patch-id>`) dan satu PR `dstack`; deploy hanya setelah keduanya merge. Rollback menemukan commit patch lewat metadata setelah rebase.
@@ -45,7 +45,12 @@
    - `start` menjalankan daemon (SQLite writer) + dashboard read-only di `127.0.0.1:3110`. `status`/`export`/`approvals` membuka SQLite read-only. Dashboard tidak pernah menulis SQLite; tombol approval menulis control spool.
    - State runtime (PID, log) di `.mcness-run/`; state durable di `~/.mcness/engine.sqlite` (override `MCNESS_HOME`, `MCNESS_DB_PATH`, `MCNESS_LEDGER_PATH`, `MCNESS_CONTROL_DIR`).
 
-6. **Formal Verification (`evolution/constitution/formal/McnessLifecycle.tla`)**:
+6. **Portable Core & Adapters (`evolution/core/`, `evolution/adapters/pi/`)**:
+   - `evolution/core/model/` — katalog model, routing/credentials importer, router dengan fallback/key pool/cooldown, dan `ModelGateway` langsung ke `pi-ai`.
+   - `evolution/core/swarm/` — role markdown, task graph, worktree isolation, scope check, dan review gate minimal.
+   - `evolution/adapters/pi/` — satu-satunya tempat path sesi Pi, format artifact, dan CLI headless Pi; core tidak mengimpor `pi-durable`, `chord`, atau kode harness.
+
+7. **Formal Verification (`evolution/constitution/formal/McnessLifecycle.tla`)**:
    - Model TLA+ untuk fase durable, owner approval, dan crash-resume; diperiksa TLC lewat `evolution/bench/test/formal.test.ts`.
 
 ---
@@ -85,3 +90,5 @@ node evolution/engine/cli.ts stop
 - **Kontrak Konstitusi**: `specs/self-evolving-harness.md`
 - **Ledger Schema**: `evolution/ledger/SCHEMA.md`
 - **Formal Model**: `evolution/constitution/formal/McnessLifecycle.tla`
+- **Porting Guide**: `docs/PORTING.md`
+- **Upstream Pins**: `docs/UPSTREAM.md`
