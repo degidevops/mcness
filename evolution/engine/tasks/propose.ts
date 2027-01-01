@@ -1,6 +1,5 @@
 import { defineTask, type JsonObject, type TaskRuntime } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { extractProposalJson } from "../../builder/strategy/propose-llm.ts";
 import {
   buildPlannerPrompt,
@@ -10,9 +9,10 @@ import {
 import { validateProposalQuality } from "../../builder/strategy/quality.ts";
 import type { SignalCluster } from "../../builder/cluster.ts";
 import { clusterFromJson } from "../cluster-json.ts";
-import { ModelRouter, type CallResult, type RouteResult } from "../model-router.ts";
+import type { CallResult } from "../model-router.ts";
 import { loadRoutingConfig, type RoutingConfig } from "../routing.ts";
-import { loadProviderKeys } from "../models.ts";
+import { ModelGateway } from "../../core/model/gateway.ts";
+import { loadCoreCredentials, loadCoreProviders } from "../../core/model/config.ts";
 import { proposalToJson, type ProposalJson } from "../proposal-json.ts";
 
 export type ProposalRole = "researcher" | "planner" | "reviewer";
@@ -31,8 +31,7 @@ export type ProposeModelCaller = (
 export interface ProposeTaskDeps {
   root?: string;
   routingConfig?: RoutingConfig;
-  keysFor?: (provider: string) => string[];
-  router?: ModelRouter;
+  gateway?: ModelGateway;
   callModel?: ProposeModelCaller;
 }
 
@@ -57,69 +56,31 @@ export type ProposeTaskState =
   | (ProposeBaseState & { phase: "planner"; researchFindings: string })
   | (ProposeBaseState & { phase: "reviewer"; researchFindings: string; plannerOutput: string });
 
-function assistantText(message: AssistantMessage): string {
-  return message.content
-    .filter((item): item is { type: "text"; text: string } => item.type === "text")
-    .map((item) => item.text)
-    .join("\n")
-    .trim();
-}
-
-function isRateLimited(message: string): boolean {
-  return /\b429\b|rate.?limit|too many requests|quota/i.test(message);
-}
-
-function completionFromMessage(message: AssistantMessage): CallResult<RoleCompletion> {
-  if (message.stopReason === "error" || message.stopReason === "aborted") {
-    const error = message.errorMessage ?? `model stopped with ${message.stopReason}`;
-    return { ok: false, error, rateLimited: isRateLimited(error) };
-  }
-  const text = assistantText(message);
-  if (!text) return { ok: false, error: "model returned empty text" };
-  return { ok: true, value: { text, tokens: message.usage.totalTokens } };
-}
-
-function defaultCaller(
-  router: ModelRouter,
-): ProposeModelCaller {
+function defaultCaller(gateway: ModelGateway): ProposeModelCaller {
   return async (role, prompt, runtime) => {
-    const routed: RouteResult<RoleCompletion> = await router.route<RoleCompletion>(
-      async (target, key) => {
-        const model = runtime.models.getModel(target.provider, target.model);
-        if (!model) {
-          return { ok: false, error: `model not found: ${target.provider}/${target.model}` };
-        }
-        try {
-          const message = await runtime.models.completeSimple(
-            model,
-            {
-              systemPrompt: `You are the ${role.toUpperCase()} role in the mcness self-evolution pipeline.`,
-              messages: [{ role: "user", content: prompt, timestamp: runtime.now() }],
-            },
-            {
-              signal: runtime.signal,
-              ...(key ? { apiKey: key } : {}),
-            },
-          );
-          return completionFromMessage(message);
-        } catch (error) {
-          const text = error instanceof Error ? error.message : String(error);
-          return { ok: false, error: text, rateLimited: isRateLimited(text) };
-        }
-      },
-      { signal: runtime.signal },
-    );
-    if (routed.ok) return { ok: true, value: routed.value };
-    return { ok: false, error: routed.error };
+    const result = await gateway.complete({
+      role,
+      systemPrompt: `You are the ${role.toUpperCase()} role in the mcness self-evolution pipeline.`,
+      prompt,
+      signal: runtime.signal,
+    });
+    if (!result.ok) return { ok: false, error: result.error };
+    if (!result.text.trim()) return { ok: false, error: "model returned empty text" };
+    return { ok: true, value: { text: result.text.trim(), tokens: result.usage.total_tokens } };
   };
 }
 
 export function createProposeTask(deps: ProposeTaskDeps = {}) {
   const root = deps.root ?? process.cwd();
   const routingConfig = deps.routingConfig ?? loadRoutingConfig(root);
-  const keysFor = deps.keysFor ?? ((provider: string) => loadProviderKeys()[provider] ?? []);
-  const router = deps.router ?? new ModelRouter({ config: routingConfig, keysFor });
-  const callModel = deps.callModel ?? defaultCaller(router);
+  const gateway =
+    deps.gateway ??
+    new ModelGateway({
+      config: routingConfig,
+      credentials: loadCoreCredentials(),
+      providers: loadCoreProviders(),
+    });
+  const callModel = deps.callModel ?? defaultCaller(gateway);
 
   return defineTask<ProposeTaskInput, ProposeTaskState, ProposeTaskResult, Record<string, never>>({
     name: "mcness.propose",

@@ -11,7 +11,7 @@
     "mcness": "./evolution/engine/cli.ts"
   },
   "scripts": {
-    "test": "node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/ evolution/engine/test/",
+    "test": "node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/ evolution/core/test/ evolution/engine/test/",
     "bench": "node evolution/builder/run-bench.ts",
     "reflect": "node evolution/builder/reflect.ts",
     "doctor": "node evolution/engine/cli.ts doctor"
