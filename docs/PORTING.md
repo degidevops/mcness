@@ -24,7 +24,7 @@ Core tests enforce that `evolution/core/` has no imports from `pi-durable`, `pi-
 | Virtual model primary + fallbacks | `model/config.ts`, `model/router.ts` | Ported |
 | Key-pool rotation on rate limits | `model/router.ts`, `model/gateway.ts` | Ported |
 | Exponential cooldown with cap | `model/router.ts` | Ported |
-| Per-attempt timeout | `model/router.ts` (`withTimeout`) | Ported |
+| Per-attempt timeout with abort propagation | `model/router.ts` (`withAbortTimeout`) | Ported |
 | Credentials and provider catalog | `model/catalog.ts`, `model/importer.ts` | Ported |
 | Pi extension hooks and HTTP routes | — | Excluded (adapter concern) |
 | mcrouter legacy config file loading | `model/importer.ts` | Import only; runtime reads `~/.mcness/*.json` |
@@ -42,6 +42,7 @@ Core tests enforce that `evolution/core/` has no imports from `pi-durable`, `pi-
 | Team dashboard, messaging, budgets | — | Excluded |
 | Plan approval workflow and UI | — | Excluded |
 | Cross-process team runtime | — | Excluded (engine durable tasks own orchestration) |
+| Delegate ACP parity (background runs, wait/cancel/resume, fleet, nested delegation) | — | Excluded (Pi extension concern; engine durable tasks own async lifecycle) |
 
 ## Conformance tests
 

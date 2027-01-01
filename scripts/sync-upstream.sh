@@ -4,7 +4,7 @@ set -euo pipefail
 MCROUTER_DIR="${MCROUTER_DIR:-$HOME/.pi/agent/extensions/mcrouter}"
 SWARM_DIR="${SWARM_DIR:-$HOME/.pi/agent/git/github.com/degidevops/pi-swarm-suite}"
 MCROUTER_PIN="68d858ed761fd821b4551a3241f3cff4f333e774"
-SWARM_PIN="6985c54faf0c98701e79ae354c8ba5f6d427c146"
+SWARM_PIN="a367e80416ac0da485c8b1bed3ee8471e0ee3016"
 
 usage() {
   echo "Usage: scripts/sync-upstream.sh [--check|mcrouter|swarm|all]"

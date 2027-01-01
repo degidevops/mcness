@@ -5,7 +5,7 @@ mcness ports selected behavior from two external projects. These are **pinned po
 | Upstream | Source | Pinned commit | Ported into |
 | --- | --- | --- | --- |
 | mcrouter | local `~/.pi/agent/extensions/mcrouter` (no remote configured) | `68d858ed761fd821b4551a3241f3cff4f333e774` | `evolution/core/model/` |
-| pi-swarm-suite | `https://github.com/degidevops/pi-swarm-suite` | `6985c54faf0c98701e79ae354c8ba5f6d427c146` | `evolution/core/swarm/` |
+| pi-swarm-suite | `https://github.com/degidevops/pi-swarm-suite` | `a367e80416ac0da485c8b1bed3ee8471e0ee3016` | `evolution/core/swarm/` |
 
 ## Rules
 
