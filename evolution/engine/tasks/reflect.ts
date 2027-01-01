@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { defineTask, type JsonObject } from "@earendil-works/pi-durable";
 import { ReflectStateDoc, readReflectStateDoc, toJsonValue } from "../docs.ts";
+import type { SessionAdapter } from "../../core/adapters/contract.ts";
 import {
   appendSignalsToLedger,
   findSessionFiles,
@@ -16,6 +17,7 @@ export interface ReflectTaskDeps {
   root?: string;
   sessionsDir?: string;
   swarmTeamsDir?: string;
+  sessions?: SessionAdapter;
 }
 
 export interface ReflectTaskInput extends JsonObject {}
@@ -44,20 +46,23 @@ export function createReflectTask(deps: ReflectTaskDeps) {
             sessions: { ...stored.sessions },
             lastRunTs: stored.lastRunTs,
           };
-          const dir = deps.sessionsDir ?? getSessionsRoot();
           const seenFiles = new Set<string>();
-          const sessionFiles = findSessionFiles(dir).filter((file) => {
-            if (seenFiles.has(file)) return false;
+          const sessionFiles: string[] = [];
+          const addFile = (file: string): void => {
+            if (seenFiles.has(file)) return;
             seenFiles.add(file);
-            return true;
-          });
-          const swarmRoot =
-            deps.swarmTeamsDir ?? (deps.sessionsDir ? undefined : join(deps.root ?? process.cwd(), ".pi", "swarm", "teams"));
-          if (swarmRoot && existsSync(swarmRoot)) {
-            for (const file of findSessionFiles(swarmRoot)) {
-              if (seenFiles.has(file)) continue;
-              seenFiles.add(file);
-              sessionFiles.push(file);
+            sessionFiles.push(file);
+          };
+          if (deps.sessions) {
+            for (const file of deps.sessions.listSessionFiles()) addFile(file);
+          } else {
+            const dir = deps.sessionsDir ?? getSessionsRoot();
+            for (const file of findSessionFiles(dir)) addFile(file);
+            const swarmRoot =
+              deps.swarmTeamsDir ??
+              (deps.sessionsDir ? undefined : join(deps.root ?? process.cwd(), ".pi", "swarm", "teams"));
+            if (swarmRoot && existsSync(swarmRoot)) {
+              for (const file of findSessionFiles(swarmRoot)) addFile(file);
             }
           }
 

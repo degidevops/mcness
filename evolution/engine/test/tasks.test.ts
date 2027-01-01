@@ -542,3 +542,44 @@ test("stop control ignores mismatched pid or token", async () => {
     await engine.close();
   }
 });
+
+test("reflect task uses injected session adapter without scanning pi paths", async () => {
+  const paths = tempPaths();
+  const nowMs = Date.parse("2026-12-31T02:00:00.000Z");
+  const now = () => nowMs;
+  const sessionFile = join(paths.home, "fake-session.jsonl");
+  writeFileSync(
+    sessionFile,
+    sessionLines([
+      { role: "assistant", text: "Implemented." },
+      { role: "user", text: "Why did you use mock?" },
+    ]),
+  );
+  let calls = 0;
+  const sessions = {
+    name: "fake",
+    listSessionFiles: () => {
+      calls += 1;
+      return [sessionFile];
+    },
+  };
+  const opened = await openHarness(
+    paths,
+    () => [createReflectTask({ ledgerPath: paths.ledgerPath, sessions })],
+    now,
+  );
+  try {
+    await ensureEngineInitialized(opened.harness, BACKGROUND_CONTEXT, { root: paths.home, paths, now });
+    const id = await createRootTask(opened.harness, opened.root.id as never, opened.tasks.get("mcness.reflect"));
+    opened.harness.resume();
+    const record = await waitFor(opened.harness, id, (r) => r.state.status === "terminal");
+    if (record.state.status !== "terminal" || record.state.outcome.status !== "completed") {
+      throw new Error("expected completed");
+    }
+    assert.equal(calls, 1);
+    assert.equal(record.state.outcome.result.scannedFiles, 1);
+    assert.equal(readFileSync(paths.ledgerPath, "utf8").trim().split("\n").length, 1);
+  } finally {
+    await opened.close();
+  }
+});
