@@ -2,9 +2,9 @@
 
 - **Author**: mcness Core Team (grill session with Owner @degidevops)
 - **Created**: 2026-12-30
-- **Re-grilled**: 2026-12-31 — decisions locked against repo + pi-durable 1.12.0
-- **Status**: Delivered — v3.0.0 durable engine cutover complete (V3-1…V3-8)
-- **Target**: mcness v3.0.0
+- **Re-grilled**: 2026-12-31 — decisions locked against repo + pi-durable 1.12.0; 2027-01-01 — V4 portable core amendment locked (mcrouter + pi-swarm-suite port)
+- **Status**: v3.0.0 delivered (V3-1…V3-8); V4 portable core amendment approved, not yet implemented
+- **Target**: mcness v3.0.0 delivered; v4.0.0 portable core
 - **Supersedes**: parts of `PROPOSAL-001` and `ADR-001` (orchestration, reasoning runtime, state storage, caps governance)
 
 ---
@@ -243,3 +243,100 @@ Staged delivery is in `PLAN.md` (V3-1 through V3-8). Each stage ends on a green 
 - Harnesses beyond pi CLI.
 - Remote or authenticated dashboard/UI surface.
 - Cross-machine synchronization or federation.
+
+---
+
+## 8. Amendment 2027-01-01 — Portable Core Port (mcrouter + pi-swarm-suite)
+
+Purpose: remove runtime dependence on Pi CLI and Pi agent layout by porting the mcrouter routing core and
+the pi-swarm-suite swarm core into mcness. Pi remains an optional adapter. This section supersedes the
+model/credential/config parts of D5, D10, and D14; D6/D7/D12 envelope and cutover rules remain in force
+unless stated below.
+
+### 8.1 Locked decisions (Q1–Q22)
+
+| # | Decision | Rationale |
+|---|---|---|
+| Q1 | Scope is a minimal portable core plus adapters; Pi-specific behavior stays in an adapter | Core must run without Pi while Pi remains a supported harness |
+| Q2 | Standalone means no `pi` binary, no headless `pi -p`, and no runtime read of `~/.pi/agent`; the runtime still uses the `pi-durable` and `pi-ai` libraries | Those are Node libraries, not harness dependencies; headless Pi becomes optional adapter execution |
+| Q3 | Canonical artifacts are Skill and AgentRole contracts; Extension artifacts are adapter-specific | Skills and roles are portable; extension APIs differ per harness |
+| Q4 | Runtime config, credentials, and state live under `~/.mcness`; no runtime dependency on `~/.pi/agent` | One local root per machine; Pi adapter imports legacy files once |
+| Q5 | Core `ModelRouter` is pure policy; transport is a direct `pi-ai` adapter; engine calls `ModelGateway`, not `runtime.models.completeSimple` | Separates routing policy from model transport and makes both testable |
+| Q6 | Port a minimal generic swarm core: `RoleSpec`, task graph with deps/fan-out/child tasks, worktree isolation, review gate, and `ModelGateway` adapter. Exclude swarm conversation tools, team UI/dashboard, realtime messaging, background team manager, and `.pi/swarm` sessions | Keeps the reusable orchestration value without porting harness UI/runtime features |
+| Q7 | Port is pinned and selectively synced: record upstream repo/commit, ported files, and intentionally omitted features in `UPSTREAM.md`; add conformance tests and `scripts/sync-upstream.mjs`; no runtime dependency on upstream repos/packages | Upstream drift stays visible and reviewable |
+| Q8 | Strangler migration in one wave: add core/adapters, migrate callers, then delete Pi-specific legacy paths after parity tests pass; keep reusable pure modules as core | One source of truth; no permanent dual implementation |
+| Q9 | mcrouter port scope is the core routing engine only: model selection, aliases/overrides, fallback chain, key pool, cooldown, retry/timeout, usage/cost accounting. Pi extension commands/UI/status bar are not ported | Engine needs routing, not interactive Pi UI |
+| Q10 | Writing swarm tasks get a git worktree and branch; read-only tasks run in the main tree; core creates/cleans worktrees; core never auto-merges and returns branch/diff to the gate or caller | Real isolation without depending on Pi |
+| Q11 | Swarm core defines an `AgentExecutor` port; default standalone executor runs an in-process minimal tool loop; optional Pi adapter runs full Pi workers | Core stays generic, standalone works, Pi remains optional |
+| Q12 | Definition of done is conformance tests, parity fixtures, and a standalone test with no `pi` in `PATH` and no `~/.pi/agent`, using fake model/executor; Pi adapter smoke is separate | Proves the standalone claim without flaky live-provider tests |
+| Q13 | Tool access is a per-role least-privilege allowlist: read-only roles get `read`, `grep`, `find`, `ls`; writers add `write`, `edit`; `bash` is explicit opt-in; cwd is the task/worktree; credential env and network are not inherited by default | Worktree isolation is only useful if tools respect the role boundary |
+| Q14 | Review gate combines deterministic checks/validators and a reviewer role with a structured verdict; reversible in-repo changes need no human approval; owner approval remains for protected/irreversible changes | Keeps autonomy while preventing a single LLM verdict from being the only check |
+| Q15 | New canonical runtime config schema lives under `~/.mcness` (`models.json`, `routing.json`, `credentials.json` or env) plus a one-way importer from legacy Pi config; runtime never reads `~/.pi/agent` | Clean standalone config with an operator migration path |
+| Q16 | Code layout: `evolution/core/{model,swarm,artifacts}` for portable logic, `evolution/adapters/pi` for Pi-specific adapters, `evolution/engine` for durable tasks; no new npm package/workspace | Avoids premature packaging while enforcing core/adaptor dependency direction |
+| Q17 | Role contracts are canonical `agents/*.md` files with YAML frontmatter (name, description, tools, model, read-only/worktree policy); repo defaults plus `~/.mcness/agents` overrides; skills remain `skills/*/SKILL.md`; extension contracts are adapter-specific | Reuses existing artifact layout and makes roles portable data |
+| Q18 | Worktree branches are `mcness/swarm/<run-id>/<task-id>`; worktrees live under `~/.mcness/worktrees/<run-id>/<task-id>`; worktrees are cleaned after task/gate, branches remain until accept/reject and are pruned explicitly | No `/tmp` dependency; reviewable diffs; deterministic cleanup |
+| Q19 | Runtime config is `~/.mcness/{models,routing,credentials}.json` (credentials mode `0600` or env). Repo `evolution/routing.json` and `caps.yaml` remain the owner-gated self-evolution envelope; apply materializes the runtime routing file. Importer seeds `~/.mcness` from Pi config once | Resolves runtime vs envelope ownership without losing git audit/rollback |
+| Q20 | Model routing policy includes aliases/overrides, primary/fallback chain, per-model timeout/max retries, key pools with cooldown, and usage/cost accounting persisted in SQLite `usage_events`; secrets never enter SQLite or logs; provider catalog is built via `pi-ai` `createProvider` from `~/.mcness/models.json` | Preserves mcrouter resilience and accounting with portable config |
+| Q21 | Artifact runtime is an `ArtifactRuntime` port: default standalone runs deterministic validation plus Node syntax/import checks; Pi adapter runs `pi -p` sandbox smoke when present; the gate records which runtime ran and marks static-only results explicitly | Keeps standalone executable while preserving real Pi runtime verification when available |
+| Q22 | Delivery stages: V4-1 core model/config/importer, V4-2 core swarm + executor + worktree, V4-3 engine integration and strangler cleanup, V4-4 conformance/parity/standalone verification and upstream docs/TLA update | Each stage ends on a green suite and a verifiable behavior |
+
+### 8.2 Target architecture
+
+```text
+~/.mcness/{models.json,routing.json,credentials.json}
+        │
+        ▼
+ evolution/core/model  ── ModelRouter policy ──► ModelGateway ──► pi-ai transport
+        │
+ evolution/core/swarm  ── RoleSpec + task graph + review gate
+        │                         │
+        │                         ├─ git worktree manager (writers only)
+        │                         └─ AgentExecutor port
+        │                                  ├─ default in-process tool loop (standalone)
+        │                                  └─ adapters/pi worker (optional)
+        ▼
+ evolution/engine/tasks  (durable lifecycle, SQLite checkpoints)
+        │
+        └─ adapters/pi: legacy config importer, Pi transcript ingress, Pi deploy egress,
+                        Pi artifact runtime smoke
+```
+
+- Core modules must not import `evolution/adapters/pi`, `evolution/builder` Pi-specific code, or
+  `~/.pi/agent` paths.
+- `evolution/builder` pure logic is migrated into `evolution/core` when it becomes shared; Pi-specific
+  legacy paths are deleted after caller migration.
+- `evolution/routing.json` stays the git-tracked self-evolution envelope. The daemon reads the runtime
+  copy under `~/.mcness/routing.json`; envelope apply updates both the git file and the runtime copy.
+
+### 8.3 Verification and delivery
+
+1. V4-1: `core/model` conformance/parity tests for aliases, fallback chain, key pool/cooldown,
+   retry/timeout, usage/cost, and one-way config importer. Engine calls `ModelGateway`.
+2. V4-2: `core/swarm` tests for task graph/deps/fan-out, worktree create/cleanup, branch retention, no
+   auto-merge, tool allowlists, review gate, and `AgentExecutor` contract.
+3. V4-3: migrate engine propose/admit/gate/smoke/apply/publish/deploy callers to core; add optional Pi
+   adapters; delete or move legacy Pi-specific paths in the same wave after parity is green.
+4. V4-4: standalone test runs with `pi` removed from `PATH` and `~/.pi/agent` absent; Pi adapter smoke is
+   separate; record initial upstream pins in `UPSTREAM.md` (observed 2027-01-01: local mcrouter extension
+   commit `68d858e`; `https://github.com/degidevops/pi-swarm-suite` commit `6985c54`); add
+   `scripts/sync-upstream.mjs`; update TLA/PLAN/AGENTS if the lifecycle changes.
+
+Definition of done:
+
+- Core has no runtime import or path dependency on Pi CLI, headless `pi -p`, or `~/.pi/agent`.
+- Conformance, parity, and standalone tests pass; Pi adapter smoke is documented and independently
+  runnable.
+- Legacy Pi-specific implementations removed after caller migration; no duplicate routing or swarm paths.
+- Secrets never appear in SQLite, logs, prompts, or committed config.
+- Worktree isolation, review gate, and role tool allowlists are enforced by tests.
+- `UPSTREAM.md` records ported/omitted features and pinned commits; sync script reports upstream diffs.
+
+### 8.4 Risks
+
+- Git worktree isolation requires `git` in the runtime environment.
+- The standalone tool loop increases security surface; allowlists, cwd confinement, and env filtering are
+  mandatory, and `bash` remains opt-in per role.
+- Standalone static artifact validation is weaker than real Pi runtime smoke; results must be labeled.
+- Runtime config under `~/.mcness` and the git-tracked envelope must stay synchronized during apply.
+- Upstream mcrouter/pi-swarm-suite drift requires periodic selective sync.
+- `pi-durable` and `pi-ai` remain pinned experimental dependencies.
