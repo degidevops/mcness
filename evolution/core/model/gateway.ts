@@ -9,7 +9,7 @@ import {
   type RoutingConfig,
   type RoutingTarget,
 } from "./config.ts";
-import { ModelRouter, withTimeout, type RouteAttempt, type RouteResult } from "./router.ts";
+import { ModelRouter, withAbortTimeout, type RouteAttempt, type RouteResult } from "./router.ts";
 
 export interface ModelUsage {
   provider: string;
@@ -130,12 +130,12 @@ export class ModelGateway {
       systemPrompt: request.systemPrompt,
       messages: [{ role: "user", content: request.prompt, timestamp: this.now() }],
     };
-    const invoke = async (target: RoutingTarget, key: string | null) => {
+    const invoke = async (target: RoutingTarget, key: string | null, signal: AbortSignal) => {
       const model = this.models.getModel(target.provider, target.model);
       if (!model) return { ok: false as const, error: `model not found: ${target.provider}/${target.model}` };
       try {
         const message = await this.completeSimple(model, context, {
-          ...(request.signal ? { signal: request.signal } : {}),
+          signal,
           ...(key ? { apiKey: key } : {}),
         });
         if (message.stopReason === "error" || message.stopReason === "aborted") {
@@ -157,7 +157,18 @@ export class ModelGateway {
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error), attempts: [] };
       }
-      const result = await invoke(target, null);
+      let result: Awaited<ReturnType<typeof invoke>>;
+      try {
+        result = await withAbortTimeout(
+          (signal) => invoke(target, null, signal),
+          this.config.timeout_seconds * 1000,
+          `${target.provider}/${target.model} timed out`,
+          request.signal
+        );
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        result = { ok: false, error: detail, ...classifyModelError(detail) };
+      }
       routed = result.ok
         ? { ok: true, value: result.value, target, keyIndex: 0, attempts: [] }
         : {

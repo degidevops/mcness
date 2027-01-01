@@ -60,6 +60,11 @@ function runTestFiles(files) {
   });
 }
 
+function passCount(out) {
+  const match = out.match(/^\s*ℹ pass\s+(\d+)/m);
+  return match ? Number(match[1]) : 0;
+}
+
 console.log("=== PROVING MCNESS HARNESS FEATURES DIRECTLY ===\n");
 
 try {
@@ -82,8 +87,8 @@ try {
     "evolution/builder/test/reflect.test.ts",
   ]);
   check(
-    recOut.includes("pass 19") && recOut.includes("fail 0"),
-    "Feature 1A: Out-of-band reflector & ledger tests verified (19/19 pass)",
+    passCount(recOut) >= 19 && recOut.includes("fail 0"),
+    `Feature 1A: Out-of-band reflector & ledger tests verified (${passCount(recOut)} pass)`,
     "Feature 1A: Reflector & ledger tests did not match expected pass count",
   );
 
@@ -190,9 +195,9 @@ try {
       lockFiles.length === 0 &&
       typeof exported.counts === "object" &&
       approvalsOut.trim() === "[]" &&
-      engineTests.includes("pass 23") &&
+      passCount(engineTests) >= 24 &&
       engineTests.includes("fail 0"),
-    "Feature 3: Durable engine one-shot tick created SQLite state with no lock files; trigger/ingest/tasks tests pass (23/23)",
+    `Feature 3: Durable engine one-shot tick created SQLite state with no lock files; trigger/ingest/tasks tests pass (${passCount(engineTests)} pass)`,
     `Feature 3: Durable engine check failed (db=${dbExists}, locks=${lockFiles.join(",")})`,
   );
 } catch (e) {
@@ -315,8 +320,8 @@ try {
     "evolution/engine/test/enforce.test.ts",
   ]);
   check(
-    pubOut.includes("fail 0") && pubOut.includes("pass 8"),
-    "Feature 7: Durable apply/publish/deploy/rollback chain verified (mcness + dstack PRs, fail-closed, rebase rollback; 8/8 tests)",
+    pubOut.includes("fail 0") && passCount(pubOut) >= 8,
+    `Feature 7: Durable apply/publish/deploy/rollback chain verified (mcness + dstack PRs, fail-closed, rebase rollback; ${passCount(pubOut)} pass)`,
     "Feature 7: Durable publish chain tests failed",
   );
 } catch (e) {

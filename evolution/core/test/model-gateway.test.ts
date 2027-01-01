@@ -123,6 +123,69 @@ test("gateway supports direct target and reports missing model", async () => {
   if (!missing.ok) assert.match(missing.error, /model not found/);
 });
 
+test("gateway aborts timed-out attempts before trying the fallback", async () => {
+  const config = validateRoutingConfig({
+    version: 1,
+    virtual: { id: "auto", primary: "p/m1", fallbacks: ["p/m2"] },
+    timeout_seconds: 1,
+    max_retries: 0,
+    cooldown: { initial_seconds: 10, max_seconds: 60, backoff_factor: 2 },
+    key_pool_providers: [],
+  });
+  config.timeout_seconds = 0.05;
+  let primaryAborted = false;
+  const gateway = new ModelGateway({
+    config,
+    credentials: { version: 1, providers: {} },
+    providers,
+    models: createCoreModels({ providers }),
+    completeSimple: async (model, _context, options) => {
+      if (model.id === "m2") return message("fallback");
+      return await new Promise<AssistantMessage>((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => {
+          primaryAborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    },
+  });
+  const result = await gateway.complete({ role: "researcher", systemPrompt: "s", prompt: "p" });
+  assert.equal(result.ok, true);
+  assert.equal(primaryAborted, true);
+  if (result.ok) assert.equal(result.text, "fallback");
+});
+
+test("gateway aborts a timed-out direct target", async () => {
+  const config = validateRoutingConfig({
+    version: 1,
+    virtual: { id: "auto", primary: "p/m1", fallbacks: [] },
+    timeout_seconds: 1,
+    max_retries: 0,
+    cooldown: { initial_seconds: 10, max_seconds: 60, backoff_factor: 2 },
+    key_pool_providers: [],
+  });
+  config.timeout_seconds = 0.05;
+  let aborted = false;
+  const gateway = new ModelGateway({
+    config,
+    credentials: { version: 1, providers: {} },
+    providers,
+    models: createCoreModels({ providers }),
+    completeSimple: async (_model, _context, options) => {
+      return await new Promise<AssistantMessage>((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    },
+  });
+  const result = await gateway.complete({ role: "x", systemPrompt: "s", prompt: "p", target: "p/m1" });
+  assert.equal(result.ok, false);
+  assert.equal(aborted, true);
+  if (!result.ok) assert.match(result.error, /timed out/);
+});
+
 test("error classification covers rate limit and overload", () => {
   assert.equal(classifyModelError("HTTP 429 Too Many Requests").rateLimited, true);
   assert.equal(classifyModelError("provider overloaded").rateLimited, true);

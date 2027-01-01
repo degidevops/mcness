@@ -108,7 +108,7 @@ export class ModelRouter {
   }
 
   async route<T>(
-    call: (target: RoutingTarget, key: string | null) => Promise<CallResult<T>>,
+    call: (target: RoutingTarget, key: string | null, signal: AbortSignal) => Promise<CallResult<T>>,
     options: { signal?: AbortSignal } = {}
   ): Promise<RouteResult<T>> {
     const attempts: RouteAttempt[] = [];
@@ -133,10 +133,11 @@ export class ModelRouter {
           }
           let result: CallResult<T>;
           try {
-            result = await withTimeout(
-              call(target, key),
+            result = await withAbortTimeout(
+              (signal) => call(target, key, signal),
               this.config.timeout_seconds * 1000,
-              `${target.provider}/${target.model} timed out`
+              `${target.provider}/${target.model} timed out`,
+              options.signal
             );
           } catch (error) {
             result = { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -161,16 +162,33 @@ export class ModelRouter {
   }
 }
 
-export async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+export async function withAbortTimeout<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  message: string,
+  parentSignal?: AbortSignal
+): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    if (parentSignal) {
+      onParentAbort = () => {
+        controller.abort(parentSignal.reason);
+        reject(new Error("aborted"));
+      };
+      if (parentSignal.aborted) onParentAbort();
+      else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    timer = setTimeout(() => {
+      controller.abort(new Error(message));
+      reject(new Error(message));
+    }, ms);
+  });
   try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), ms);
-      }),
-    ]);
+    return await Promise.race([fn(controller.signal), guard]);
   } finally {
     if (timer) clearTimeout(timer);
+    if (parentSignal && onParentAbort) parentSignal.removeEventListener("abort", onParentAbort);
   }
 }
