@@ -10,9 +10,9 @@ import { validateProposalQuality } from "../../builder/strategy/quality.ts";
 import type { SignalCluster } from "../../builder/cluster.ts";
 import { clusterFromJson } from "../cluster-json.ts";
 import type { CallResult } from "../model-router.ts";
-import { loadRoutingConfig, type RoutingConfig } from "../routing.ts";
+import type { RoutingConfig } from "../routing.ts";
 import { ModelGateway } from "../../core/model/gateway.ts";
-import { loadCoreCredentials, loadCoreProviders } from "../../core/model/config.ts";
+import { loadCoreConfig } from "../../core/model/config.ts";
 import { proposalToJson, type ProposalJson } from "../proposal-json.ts";
 
 export type ProposalRole = "researcher" | "planner" | "reviewer";
@@ -71,14 +71,14 @@ function defaultCaller(gateway: ModelGateway): ProposeModelCaller {
 }
 
 export function createProposeTask(deps: ProposeTaskDeps = {}) {
-  const root = deps.root ?? process.cwd();
-  const routingConfig = deps.routingConfig ?? loadRoutingConfig(root);
+  const core = loadCoreConfig();
+  const routingConfig = deps.routingConfig ?? core.routing;
   const gateway =
     deps.gateway ??
     new ModelGateway({
       config: routingConfig,
-      credentials: loadCoreCredentials(),
-      providers: loadCoreProviders(),
+      credentials: core.credentials,
+      providers: core.providers,
     });
   const callModel = deps.callModel ?? defaultCaller(gateway);
 

@@ -18,6 +18,7 @@ export interface ImportLegacyOptions {
   piAgentDir?: string;
   root?: string;
   write?: boolean;
+  onlyMissing?: boolean;
 }
 
 export interface ImportLegacyResult {
@@ -96,7 +97,8 @@ function collectCredentials(
 
 export function importLegacyConfig(options: ImportLegacyOptions = {}): ImportLegacyResult {
   const home = options.home ?? mcnessHome();
-  const piAgentDir = options.piAgentDir ?? join(homedir(), ".pi", "agent");
+  const piAgentDir =
+    options.piAgentDir ?? process.env.MCNESS_PI_AGENT_DIR ?? join(homedir(), ".pi", "agent");
   const models = readJson(join(piAgentDir, "models.json"));
   const auth = readJson(join(piAgentDir, "auth.json"));
   const mcrouterRaw = readJson(join(piAgentDir, "mcrouter.json"));
@@ -123,14 +125,20 @@ export function importLegacyConfig(options: ImportLegacyOptions = {}): ImportLeg
   if (options.write !== false) {
     mkdirSync(home, { recursive: true });
     const modelsPath = join(home, "models.json");
-    writeJson(modelsPath, { version: 1, providers });
-    wrote.push(modelsPath);
+    if (!options.onlyMissing || !existsSync(modelsPath)) {
+      writeJson(modelsPath, { version: 1, providers });
+      wrote.push(modelsPath);
+    }
     const routingPath = join(home, "routing.json");
-    writeJson(routingPath, routing);
-    wrote.push(routingPath);
+    if (!options.onlyMissing || !existsSync(routingPath)) {
+      writeJson(routingPath, routing);
+      wrote.push(routingPath);
+    }
     const credentialsPath = join(home, "credentials.json");
-    writeJson(credentialsPath, credentials, 0o600);
-    wrote.push(credentialsPath);
+    if (!options.onlyMissing || !existsSync(credentialsPath)) {
+      writeJson(credentialsPath, credentials, 0o600);
+      wrote.push(credentialsPath);
+    }
   }
   return {
     home,
@@ -139,4 +147,11 @@ export function importLegacyConfig(options: ImportLegacyOptions = {}): ImportLeg
     providerIds: Object.keys(providers).sort(),
     credentialProviders: Object.keys(credentials.providers).sort(),
   };
+}
+
+export function ensureCoreConfig(options: ImportLegacyOptions = {}): ImportLegacyResult | null {
+  const home = options.home ?? mcnessHome();
+  const paths = ["models.json", "routing.json", "credentials.json"].map((name) => join(home, name));
+  if (paths.every((path) => existsSync(path))) return null;
+  return importLegacyConfig({ ...options, home, write: true, onlyMissing: true });
 }

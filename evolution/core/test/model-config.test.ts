@@ -9,8 +9,9 @@ import {
   parseTarget,
   validateRoutingConfig,
   keysForProvider,
+  mcnessHome,
 } from "../model/config.ts";
-import { importLegacyConfig } from "../model/importer.ts";
+import { ensureCoreConfig, importLegacyConfig } from "../model/importer.ts";
 
 test("routing seed expands mcrouter config without copying key pools or secrets", () => {
   const config = expandRoutingSeed(
@@ -112,3 +113,35 @@ test("legacy importer writes home config and merges credentials with 0600 permis
   assert.equal(statSync(join(home, "credentials.json")).mode & 0o777, 0o600);
 });
 
+
+test("ensureCoreConfig fills missing files without overwriting existing ones", () => {
+  const base = mkdtempSync(join(tmpdir(), "mcness-ensure-"));
+  const pi = join(base, "pi-agent");
+  const home = join(base, "home");
+  const root = join(base, "repo");
+  mkdirSync(pi, { recursive: true });
+  mkdirSync(join(root, "evolution", "constitution"), { recursive: true });
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(pi, "models.json"), JSON.stringify({ providers: { p: { api: "openai-completions", models: [{ id: "m" }] } } }));
+  writeFileSync(join(pi, "auth.json"), JSON.stringify({ p: { type: "api_key", key: "k" } }));
+  writeFileSync(join(root, "evolution", "constitution", "models.json"), JSON.stringify({ primary: "p/m" }));
+  writeFileSync(join(home, "routing.json"), JSON.stringify({ version: 1, virtual: { id: "custom", primary: "p/m", fallbacks: [] }, timeout_seconds: 10, max_retries: 0, cooldown: { initial_seconds: 1, max_seconds: 2, backoff_factor: 2 }, key_pool_providers: [] }));
+  const result = ensureCoreConfig({ home, piAgentDir: pi, root });
+  assert.ok(result);
+  assert.equal(result.wrote.includes(join(home, "routing.json")), false);
+  assert.ok(result.wrote.includes(join(home, "models.json")));
+  assert.ok(result.wrote.includes(join(home, "credentials.json")));
+  assert.equal(JSON.parse(readFileSync(join(home, "routing.json"), "utf8")).virtual.id, "custom");
+  assert.equal(ensureCoreConfig({ home, piAgentDir: pi, root }), null);
+});
+
+test("mcnessHome follows engine MCNESS_HOME root semantics", () => {
+  const prev = process.env.MCNESS_HOME;
+  process.env.MCNESS_HOME = "/example/root";
+  try {
+    assert.equal(mcnessHome(), "/example/root/.mcness");
+  } finally {
+    if (prev === undefined) delete process.env.MCNESS_HOME;
+    else process.env.MCNESS_HOME = prev;
+  }
+});

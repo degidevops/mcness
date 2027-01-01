@@ -6,6 +6,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { createEngineModels } from "./models.ts";
 import { createPiSessionAdapter } from "../adapters/pi/sessions.ts";
+import { ensureCoreConfig } from "../core/model/importer.ts";
 import type { EnginePaths } from "./storage.ts";
 import { enginePaths, openDurableStorage, openEngineWriter } from "./storage.ts";
 import type { SpoolRequest } from "./spool.ts";
@@ -138,6 +139,7 @@ export async function runDaemon(options: DaemonOptions = {}): Promise<void> {
 
   let harness: Harness | null = null;
   try {
+    ensureCoreConfig({ home: paths.home, root });
     const reflectTask = createReflectTask({
       ledgerPath: paths.ledgerPath,
       root,

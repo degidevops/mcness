@@ -294,6 +294,9 @@ function cmdDoctor(_flags: Map<string, string | true>): Promise<number> {
     { name: "home", ok: existsSync(p.home), detail: p.home },
     { name: "database", ok: existsSync(p.dbPath), detail: p.dbPath },
     { name: "ledger", ok: existsSync(p.ledgerPath), detail: p.ledgerPath },
+    { name: "routing config", ok: existsSync(join(p.home, "routing.json")), detail: join(p.home, "routing.json") },
+    { name: "model config", ok: existsSync(join(p.home, "models.json")), detail: join(p.home, "models.json") },
+    { name: "credentials", ok: existsSync(join(p.home, "credentials.json")), detail: join(p.home, "credentials.json") },
   ];
   const ok = checks.every((check) => check.ok);
   process.stdout.write(JSON.stringify({ ok, checks }, null, 2) + "\n");

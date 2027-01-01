@@ -43,7 +43,8 @@ const MODEL_PATTERN = /^[A-Za-z0-9_.:\/-]+$/;
 const SECRET_PATTERN = /(sk-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|apiKey)/i;
 
 export function mcnessHome(): string {
-  return process.env.MCNESS_HOME ?? join(homedir(), ".mcness");
+  if (process.env.MCNESS_HOME) return join(process.env.MCNESS_HOME, ".mcness");
+  return join(homedir(), ".mcness");
 }
 
 export function defaultRoutingConfig(): RoutingConfig {
