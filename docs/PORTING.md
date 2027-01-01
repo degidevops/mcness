@@ -27,7 +27,7 @@ Core tests enforce that `evolution/core/` has no imports from `pi-durable`, `pi-
 | Per-attempt timeout with abort propagation | `model/router.ts` (`withAbortTimeout`) | Ported |
 | Credentials and provider catalog | `model/catalog.ts`, `model/importer.ts` | Ported |
 | Pi extension hooks and HTTP routes | — | Excluded (adapter concern) |
-| mcrouter legacy config file loading | `model/importer.ts` | Import only; runtime reads `~/.mcness/*.json` |
+| mcrouter legacy config file loading | `model/importer.ts` | Import only; runtime reads `~/.mcness/*.json`; refresh with `mcness import-config` |
 
 `routing.json` never stores API keys. Keys live in `~/.mcness/credentials.json` (mode 0600), and provider catalog definitions live in `~/.mcness/models.json`.
 

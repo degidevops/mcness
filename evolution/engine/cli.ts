@@ -8,6 +8,7 @@ import { daemonRunning, readPidFile, runDaemon, summarizeDaemon } from "./daemon
 import { collectState, startEngineDashboard } from "./dashboard.ts";
 import { writeSpoolRequest } from "./spool.ts";
 import { openEngineViewer } from "./storage.ts";
+import { importLegacyConfig } from "../core/model/importer.ts";
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -28,6 +29,7 @@ Commands:
   reject <id> [--decision S]   Queue rejection for an id
   dashboard [--port N]     Run the dashboard in the foreground
   doctor                   Check engine environment
+  import-config [--dry-run]  Re-import routing/models/credentials from Pi agent config
   help                     Show this help
 
 Environment:
@@ -285,6 +287,34 @@ function cmdDecision(
   return 0;
 }
 
+function cmdImportConfig(flags: Map<string, string | true>): number {
+  assertKnownFlags(flags, ["dry-run"]);
+  const p = paths();
+  const result = importLegacyConfig({
+    home: p.home,
+    piAgentDir: process.env.MCNESS_PI_AGENT_DIR,
+    root: ROOT,
+    write: !flags.has("dry-run"),
+    onlyMissing: false,
+  });
+  process.stdout.write(
+    JSON.stringify(
+      {
+        home: result.home,
+        wrote: result.wrote,
+        primary: result.routing.virtual.primary,
+        fallbacks: result.routing.virtual.fallbacks,
+        key_pool_providers: result.routing.key_pool_providers,
+        provider_ids: result.providerIds,
+        credential_providers: result.credentialProviders,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  return 0;
+}
+
 function cmdDoctor(_flags: Map<string, string | true>): Promise<number> {
   const p = paths();
   const nodeMajor = Number(process.versions.node.split(".")[0]);
@@ -356,6 +386,8 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdApprovals(flags);
       case "doctor":
         return await cmdDoctor(flags);
+      case "import-config":
+        return cmdImportConfig(flags);
       default:
         process.stderr.write(`unknown command: ${command}\n`);
         return 2;

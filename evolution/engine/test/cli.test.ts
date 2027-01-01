@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,73 @@ test("cli export prints read-only state JSON and never creates the database", as
   assert.equal(parsed.counts.signals, 0);
   const { existsSync } = await import("node:fs");
   assert.equal(existsSync(join(home, "engine.sqlite")), false);
+});
+
+test("cli import-config refreshes routing, credentials, and models from pi agent config", () => {
+  const base = mkdtempSync(join(tmpdir(), "mcness-cli-import-"));
+  const home = join(base, ".mcness");
+  const pi = join(base, "pi");
+  mkdirSync(pi, { recursive: true });
+  writeFileSync(
+    join(pi, "mcrouter.json"),
+    JSON.stringify({
+      primary: "vsllm/a",
+      fallbacks: ["vsllm/b", "nvidia/c"],
+      keyPools: { vsllm: ["key-a1", "key-a2"], nvidia: ["key-n1"] },
+      poolConfig: { initialCooldownSeconds: 30, maxCooldownSeconds: 1800, backoffFactor: 2 },
+    }),
+  );
+  writeFileSync(join(pi, "auth.json"), JSON.stringify({ vsllm: { type: "api_key", key: "key-a0" } }));
+  writeFileSync(
+    join(pi, "models.json"),
+    JSON.stringify({ providers: { vsllm: { api: "openai-completions", baseUrl: "https://example.test/v1", models: [] } } }),
+  );
+  const env = { ...process.env, MCNESS_HOME: base, MCNESS_PI_AGENT_DIR: pi };
+
+  const first = spawnSync(process.execPath, [CLI, "import-config"], { encoding: "utf8", env });
+  assert.equal(first.status, 0, first.stderr);
+  const output = JSON.parse(first.stdout) as {
+    primary: string;
+    fallbacks: string[];
+    key_pool_providers: string[];
+  };
+  assert.equal(output.primary, "vsllm/a");
+  assert.deepEqual(output.fallbacks, ["vsllm/b", "nvidia/c"]);
+  assert.deepEqual(output.key_pool_providers, ["nvidia", "vsllm"]);
+  assert.ok(!first.stdout.includes("key-a"));
+
+  const routingPath = join(home, "routing.json");
+  const credentialsPath = join(home, "credentials.json");
+  assert.equal(JSON.parse(readFileSync(routingPath, "utf8")).virtual.primary, "vsllm/a");
+  const credentials = JSON.parse(readFileSync(credentialsPath, "utf8")) as {
+    providers: Record<string, { key: string; env?: Record<string, string> }>;
+  };
+  assert.equal(credentials.providers.vsllm.key, "key-a0");
+  assert.equal(credentials.providers.vsllm.env?.MCNESS_EXTRA_KEYS, "key-a1,key-a2");
+  assert.equal(credentials.providers.nvidia.key, "key-n1");
+  assert.equal(credentials.providers.nvidia.env, undefined);
+
+  writeFileSync(
+    join(pi, "mcrouter.json"),
+    JSON.stringify({ primary: "vsllm/b", fallbacks: [], keyPools: { vsllm: ["key-a3"] } }),
+  );
+  const second = spawnSync(process.execPath, [CLI, "import-config"], { encoding: "utf8", env });
+  assert.equal(second.status, 0, second.stderr);
+  const refreshed = JSON.parse(readFileSync(routingPath, "utf8")) as {
+    virtual: { primary: string; fallbacks: string[] };
+    key_pool_providers: string[];
+  };
+  assert.equal(refreshed.virtual.primary, "vsllm/b");
+  assert.deepEqual(refreshed.virtual.fallbacks, []);
+  assert.deepEqual(refreshed.key_pool_providers, ["vsllm"]);
+
+  const dryBase = join(base, "dry");
+  const dry = spawnSync(process.execPath, [CLI, "import-config", "--dry-run"], {
+    encoding: "utf8",
+    env: { ...env, MCNESS_HOME: dryBase },
+  });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(existsSync(join(dryBase, ".mcness", "routing.json")), false);
 });
 
 test("cli doctor with local home reports present artifacts", () => {
