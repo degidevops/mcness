@@ -18,6 +18,7 @@ export interface CandidateProposal {
   description: string;
   changes: FileChange[];
   explanation: string;
+  owner_approval_id?: string;
 }
 
 export function synthesizeProposal(cluster: SignalCluster): CandidateProposal | null {

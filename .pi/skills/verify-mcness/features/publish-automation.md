@@ -12,7 +12,7 @@
 ## Fail-Closed Semantics
 
 - Network/push errors retry once; any persistent failure returns `{ success: false, fatal: true }`.
-- `run-cycle.ts` surfaces `fatal` in `CycleReport`; `watch.ts` stops the watcher instead of continuing.
+- The durable cycle publishes the mcness PR then the dstack PR, deploys only after both merge, and records `fatal` in the cycle state so the daemon stops instead of continuing.
 - If the `dstack` PR fails after the `mcness` PR merged, the runtime is not deployed and the open dstack branch/PR is left for the operator.
 - `executeRollback` resolves the patch commit by metadata (`apply patch <patch-id>`) when rebase-merge rewrote its SHA, so rollback still works after PR merge.
 

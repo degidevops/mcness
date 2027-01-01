@@ -1,20 +1,18 @@
 # AGENTS.md — project rules for agents working in mcness
 You are an agent editing the **mcness** project (self-evolving harness for pi coding agents). Goal of the project: a harness that evolves its own environment, prompts, and extensions (never model weights) under a locked constitution, while staying completely comprehensible to the model.
 ## Commands
-- `node --version` (Node 22+ required) · `npm test` or `node --test`
-- Run test suite: `node --test evolution/ledger/test/ evolution/bench/test/ evolution/builder/test/`
+- `node --version` (Node 22+ required) · `npm test` (`evolution/{ledger,bench,builder,core,engine}/test/`)
 - Run benchmark: `node evolution/builder/run-bench.ts`
-- Run out-of-band watcher: `node evolution/builder/watch.ts` (`--if-due`, `--dry-run`)
-- Run web dashboard: `node evolution/builder/dashboard.ts` (opens `http://127.0.0.1:3110`)
-
+- Run durable engine daemon: `node evolution/engine/cli.ts daemon`
+- Operator CLI: `node evolution/engine/cli.ts start|stop|status|export|approvals|dashboard`
 ## Architecture map
-- `SPEC.md` — architectural spec for self-evolution (L1/L2/L3 layers, loop, caps, metrics)
-- `PLAN.md` — delivery order EV-1…EV-4 & DoD criteria
+- `SPEC.md` — architectural spec for self-evolution (L1/L2/L3 layers, durable engine, caps, metrics)
+- `PLAN.md` — v3 delivery record V3-1…V3-8 & DoD criteria
 - `specs/self-evolving-harness.md` — owner-approved contract and rationale
 - `evolution/ledger/core.ts` — pure signal schema, classification, hashing, validators
 - `evolution/builder/reflect*.ts` — out-of-band Pi transcript reflector (signals + pending turns)
-- `evolution/` — ledger, constitution (L1), bench (L2), builder (strategy L3 / enforce L1), reports
-
+- `evolution/` — ledger, constitution (L1), bench (L2), builder (pure cores), engine (durable SQLite tasks), reports
+- `evolution/core/` — portable model gateway, routing, swarm core; `evolution/adapters/pi/` — Pi adapter
 ## Hard constraints (each has a reason — do not remove, only amend with evidence)
 1. Never let the work-session agent apply patches to the harness. Reason: maker ≠ reviewer; in-band changes cannot be evaluated cleanly.
 2. L1 (`evolution/constitution/`, `evolution/builder/enforce/`) is owner-only. Agent may propose, never write. Reason: no self-granted authority.
@@ -23,11 +21,11 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 5. Every applied patch = one commit with metadata and an updated model-facing description; `AGENTS.md` stays under 60 lines. Reason: the model must still understand its harness.
 6. Caps from `evolution/constitution/caps.yaml` are hard stops. Reason: autonomous loops otherwise re-run benchmarks unbounded.
 7. Specs and plans are written in English; conversation with the owner may be in Indonesian. Reason: artifacts must be readable by any agent.
-
 ## Pointers
 - Contract and 9-round decision log: `specs/self-evolving-harness.md`
 - Acceptance criteria AC-1…AC-6: `specs/self-evolving-harness.md` §Acceptance Criteria
 - Ledger schema: `evolution/ledger/SCHEMA.md`
+- Porting and upstream pins: `docs/PORTING.md`, `docs/UPSTREAM.md`
 ## Decision log (append, never rewrite)
 - 2026-12-24 — L6 spec drafted as three layers (L1 locked / L2 add-only / L3 free via gate); out-of-band builder; hard caps; staged DoD A→C→B. Source: `specs/self-evolving-harness.md`.
 - 2026-12-24 — Owner **approved** the L6 contract incl. the four inferred defaults. Next: EV-1.
@@ -57,3 +55,5 @@ You are an agent editing the **mcness** project (self-evolving harness for pi co
 - 2026-12-30 — **Backlog resilience delivered**: evidence prefilter + prioritization, per-signature retry backoff with evidence-hash retry, abortable async per-cluster synthesis with timeout and live heartbeat/logs, `skipped_count`; 97 tests passing. Source: stuck-cycle diagnosis (m04573).
 - 2026-12-30 — **Owner-authorized caps relaxation**: `caps.yaml` wall 30→120m, candidates 100→500, min-gap 10→2m; `watch.ts` reads min-gap from caps; 98 tests passing. Source: owner instruction (m04778).
 - 2026-12-31 — **PR publish automation delivered**: `enforce/publish.ts` publishes each gated patch as one `mcness` PR (`evolve/<patch-id>`, apply + metadata commits) then one `dstack` PR (mirror artifacts + `apps/mcness` gitlink), merge `--rebase --delete-branch`, fail-closed with one network retry, watcher stops on fatal; deploy only after both merged; rollback resolves rebased patch commit by metadata; 101 tests passing. Source: owner approval (m04950–m04951).
+- 2027-01-01 — **v3 durable engine cutover delivered**: pi-durable + SQLite sole writer, durable trigger/reflect/cluster/cycle/control tasks, direct pi-ai propose, envelope approvals via control spool, read-only dashboard, durable TLA+ model (6 invariants), legacy watcher/statechart/runner removed; 145 tests passing.
+- 2027-01-01 — **v4 portable core delivered**: harness-agnostic `evolution/core/{model,swarm,adapters}` with direct pi-ai gateway, routing/credentials importer, role/task/worktree/review primitives, and thin `evolution/adapters/pi`; upstream pins and porting guide documented; 153+ tests passing.

@@ -60,6 +60,11 @@ function runTestFiles(files) {
   });
 }
 
+function passCount(out) {
+  const match = out.match(/^\s*ℹ pass\s+(\d+)/m);
+  return match ? Number(match[1]) : 0;
+}
+
 console.log("=== PROVING MCNESS HARNESS FEATURES DIRECTLY ===\n");
 
 try {
@@ -82,8 +87,8 @@ try {
     "evolution/builder/test/reflect.test.ts",
   ]);
   check(
-    recOut.includes("pass 19") && recOut.includes("fail 0"),
-    "Feature 1A: Out-of-band reflector & ledger tests verified (19/19 pass)",
+    passCount(recOut) >= 19 && recOut.includes("fail 0"),
+    `Feature 1A: Out-of-band reflector & ledger tests verified (${passCount(recOut)} pass)`,
     "Feature 1A: Reflector & ledger tests did not match expected pass count",
   );
 
@@ -154,39 +159,64 @@ try {
 }
 
 try {
-  const t = tmp("prove-watch-");
-  mkdirSync(join(t, "evolution", "builder"), { recursive: true });
-  mkdirSync(join(t, "sessions"), { recursive: true });
-  execSync(
-    `node "${join(root, "evolution/builder/watch.ts")}" --if-due --dry-run --min-gap 15`,
-    {
-      cwd: t,
-      env: {
-        ...process.env,
-        MCNESS_HOME: t,
-        MCNESS_LEDGER_PATH: join(t, "signals.jsonl"),
-        MCNESS_SESSIONS_DIR: join(t, "sessions"),
-      },
-      encoding: "utf-8",
-    },
-  );
-  const lockAbsent = !existsSync(join(t, "evolution", "builder", "watch.lock"));
-  const watchTestOut = runTestFiles(["evolution/builder/test/watch.test.ts"]);
+  const t = tmp("prove-engine-");
+  const env = {
+    ...process.env,
+    MCNESS_HOME: t,
+    MCNESS_DB_PATH: join(t, "engine.sqlite"),
+    MCNESS_LEDGER_PATH: join(t, "signals.jsonl"),
+    MCNESS_CONTROL_DIR: join(t, "control"),
+  };
+  execSync(`node "${join(root, "evolution/engine/cli.ts")}" daemon --once`, {
+    cwd: root,
+    env,
+    encoding: "utf-8",
+  });
+  const dbExists = existsSync(join(t, "engine.sqlite"));
+  const lockFiles = ["watch.lock", "cycle.lock"].filter((name) => existsSync(join(t, name)));
+  const exportOut = execSync(`node "${join(root, "evolution/engine/cli.ts")}" export`, {
+    cwd: root,
+    env,
+    encoding: "utf-8",
+  });
+  const exported = JSON.parse(exportOut);
+  const approvalsOut = execSync(`node "${join(root, "evolution/engine/cli.ts")}" approvals`, {
+    cwd: root,
+    env,
+    encoding: "utf-8",
+  });
+  const engineTests = runTestFiles([
+    "evolution/engine/test/tasks.test.ts",
+    "evolution/engine/test/trigger-eval.test.ts",
+    "evolution/engine/test/ingest.test.ts",
+  ]);
   check(
-    lockAbsent && watchTestOut.includes("pass 11") && watchTestOut.includes("fail 0"),
-    "Feature 3: Watcher single-shot exited cleanly with lock released in isolated cwd; 11/11 unit tests pass",
-    `Feature 3: Watcher check failed (lockAbsent=${lockAbsent})`,
+    dbExists &&
+      lockFiles.length === 0 &&
+      typeof exported.counts === "object" &&
+      approvalsOut.trim() === "[]" &&
+      passCount(engineTests) >= 24 &&
+      engineTests.includes("fail 0"),
+    `Feature 3: Durable engine one-shot tick created SQLite state with no lock files; trigger/ingest/tasks tests pass (${passCount(engineTests)} pass)`,
+    `Feature 3: Durable engine check failed (db=${dbExists}, locks=${lockFiles.join(",")})`,
   );
 } catch (e) {
-  fail("Feature 3: Watcher daemon check failed", e.message);
+  fail("Feature 3: Durable engine check failed", e.message);
 }
 
 try {
   const t = tmp("prove-dashboard-");
   const port = await freePort();
-  const dashProc = spawn("node", [join(root, "evolution/builder/dashboard.ts")], {
+  const dashProc = spawn("node", [join(root, "evolution/engine/cli.ts"), "dashboard", "--port", String(port)], {
     cwd: root,
-    env: { ...process.env, HOME: t, MCNESS_PORT: String(port) },
+    env: {
+      ...process.env,
+      MCNESS_HOME: t,
+      MCNESS_DB_PATH: join(t, "engine.sqlite"),
+      MCNESS_LEDGER_PATH: join(t, "signals.jsonl"),
+      MCNESS_CONTROL_DIR: join(t, "control"),
+      MCNESS_PORT: String(port),
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";
@@ -201,7 +231,7 @@ try {
         const res = await fetch(`http://127.0.0.1:${port}/`);
         if (res.ok) {
           html = await res.text();
-          const apiRes = await fetch(`http://127.0.0.1:${port}/api/data`);
+          const apiRes = await fetch(`http://127.0.0.1:${port}/api/state`);
           if (apiRes.ok) api = await apiRes.json();
           break;
         }
@@ -211,15 +241,13 @@ try {
       await new Promise((r) => setTimeout(r, 100));
     }
     const ok =
-      html.includes("mcness Self-Evolution Dashboard") &&
-      html.includes("Live Statechart Lifecycle") &&
-      html.includes("Antrean Masalah (Backlog)") &&
+      html.includes("mcness engine") &&
+      html.includes("Approvals") &&
       api &&
-      typeof api.status === "object" &&
-      Array.isArray(api.backlog) &&
-      api.completed &&
-      typeof api.caps === "object";
-    check(ok, "Feature 4: Live dashboard served HTTP 200 HTML with statechart panel and valid /api/data JSON", stderr);
+      typeof api.counts === "object" &&
+      typeof api.daemon === "object" &&
+      Array.isArray(api.approvals);
+    check(ok, "Feature 4: Read-only dashboard served HTML with approvals table and valid /api/state JSON", stderr);
   } finally {
     if (dashProc.exitCode === null) {
       dashProc.kill("SIGTERM");
@@ -240,22 +268,16 @@ try {
 }
 
 try {
-  const stOut = runTestFiles(["evolution/builder/test/statechart.test.ts"]);
-  check(
-    stOut.includes("fail 0") && stOut.includes("pass 3"),
-    "Feature 5A: HFSM statechart engine verified (3/3 tests: transitions, dead PID crash recovery)",
-    "Feature 5A: Statechart tests failed",
-  );
   const tlcOut = runTestFiles(["evolution/bench/test/formal.test.ts"]);
   const skipMatch = tlcOut.match(/skip(?:ped)?\s+(\d+)/i);
   const skipped = skipMatch ? Number(skipMatch[1]) : 0;
   check(
     tlcOut.includes("pass 1") && tlcOut.includes("fail 0") && skipped === 0,
-    "Feature 5B: TLA+ formal verification passed (TLC checked 4 named invariants and deadlock freedom)",
-    `Feature 5B: Formal verification failed or skipped (skipped=${skipped})`,
+    "Feature 5: TLA+ durable lifecycle verification passed (TLC checked 6 named invariants and deadlock freedom)",
+    `Feature 5: Formal verification failed or skipped (skipped=${skipped})`,
   );
 } catch (e) {
-  fail("Feature 5: Statechart or formal verification failed", e.message);
+  fail("Feature 5: Formal verification failed", e.message);
 }
 
 try {
@@ -295,14 +317,15 @@ try {
   const pubOut = runTestFiles([
     "evolution/builder/test/publish.test.ts",
     "evolution/builder/test/apply.test.ts",
+    "evolution/engine/test/enforce.test.ts",
   ]);
   check(
-    pubOut.includes("pass 4") && pubOut.includes("fail 0"),
-    "Feature 7: PR publish automation verified (mcness + dstack PRs, fail-closed, rebase rollback fallback; 4/4 tests)",
-    "Feature 7: PR publish automation tests failed",
+    pubOut.includes("fail 0") && passCount(pubOut) >= 8,
+    `Feature 7: Durable apply/publish/deploy/rollback chain verified (mcness + dstack PRs, fail-closed, rebase rollback; ${passCount(pubOut)} pass)`,
+    "Feature 7: Durable publish chain tests failed",
   );
 } catch (e) {
-  fail("Feature 7: PR publish automation check failed", e.message);
+  fail("Feature 7: Durable publish chain check failed", e.message);
 }
 
 cleanupTemps();

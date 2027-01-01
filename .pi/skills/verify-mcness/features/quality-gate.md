@@ -8,13 +8,13 @@
 - Requires skill bodies to be at least 160 characters and 25 words with concrete operational detail (backticked commands/paths, error tokens, or flags).
 - Extracts concrete evidence tokens from `SignalCluster.sample_details`/`swarm_contexts`; rejects proposals with no grounded evidence reference.
 - Refuses to fabricate a heuristic proposal when a cluster has no concrete actionable evidence.
-- Runs in heuristic synthesis, `HeadlessPiSynthesizer`, `SwarmProposalSynthesizer`, `run-cycle.ts`, and enforce artifact validation (`validateSkillContent` / `validateProposalArtifacts`).
-- `run-cycle.ts` pre-filters zero-evidence clusters before synthesis, records per-signature backoff for rejected outcomes in `evolution/reports/cluster-attempts.json`, and retries only when the evidence hash changes.
+- Runs in durable propose (`evolution/engine/tasks/propose.ts`), heuristic/LLM/swarm builder synthesizers, and enforce artifact validation (`validateSkillContent` / `validateProposalArtifacts`).
+- Durable propose pre-filters zero-evidence clusters before synthesis; attempts/backoff and evidence hashes live in SQLite (`evolution/engine/attempts.ts`), and retry happens only when the evidence hash changes.
 
 ## Verify
 
 ```bash
-node --test evolution/builder/test/quality.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/propose-swarm.test.ts evolution/builder/test/run-cycle.test.ts
+node --test evolution/builder/test/quality.test.ts evolution/builder/test/validator.test.ts evolution/builder/test/propose-swarm.test.ts evolution/engine/test/v35-tasks.test.ts evolution/engine/test/cycle.test.ts
 ```
 
 Expected: all tests pass, including rejection of generic boilerplate and acceptance of a grounded skill with concrete evidence and verification steps.

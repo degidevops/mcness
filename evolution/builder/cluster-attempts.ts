@@ -8,7 +8,9 @@ export type ClusterAttemptOutcome =
   | "quality_rejected"
   | "admission_rejected"
   | "gate_rejected"
+  | "smoke_rejected"
   | "apply_failed"
+  | "publish_failed"
   | "deploy_failed"
   | "timeout";
 
